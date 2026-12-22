@@ -65,15 +65,21 @@ export class Controls {
 
   clear() { this.keys.clear(); this.mouseDown = this.tapped = false; this.fingers.clear(); this.release(this.left); this.release(this.right); }
 
-  read(aimAt: (x: number, y: number) => number): Input {
+  /**
+   * behind — угол камеры, если она стоит за танком (3D): тогда левый джойстик работает как газ и руль,
+   * а правый отсчитывает направление от камеры. В 2D оба джойстика указывают сторону на карте.
+   */
+  read(aimAt: (x: number, y: number) => number, behind: number | null = null): Input {
     const k = this.keys, on = (...c: string[]) => c.some((x) => k.has(x));
     const fire = this.tapped || this.mouseDown || on('Space') || this.fingers.size > 0;
     this.tapped = false;
+    const l = this.left, wheel = behind !== null && l.m > 0.15, turn = behind === null ? 0 : behind + Math.PI / 2;
+    const fwd = wheel ? -Math.sin(l.a) * l.m : 0, side = wheel ? Math.cos(l.a) * l.m : 0;
     return {
-      throttle: (on('KeyW', 'ArrowUp') ? 1 : 0) - (on('KeyS', 'ArrowDown') ? 1 : 0),
-      steer: (on('KeyD', 'ArrowRight') ? 1 : 0) - (on('KeyA', 'ArrowLeft') ? 1 : 0),
-      driveA: this.left.a, driveM: this.left.m,
-      aim: this.right.m > 0.2 ? this.right.a : !this.touch && this.mouse ? aimAt(this.mouse.x, this.mouse.y) : null,
+      throttle: (on('KeyW', 'ArrowUp') ? 1 : 0) - (on('KeyS', 'ArrowDown') ? 1 : 0) + (Math.abs(fwd) > 0.2 ? fwd : 0),
+      steer: (on('KeyD', 'ArrowRight') ? 1 : 0) - (on('KeyA', 'ArrowLeft') ? 1 : 0) + (Math.abs(side) > 0.12 ? side : 0),
+      driveA: l.a, driveM: behind === null ? l.m : 0,
+      aim: this.right.m > 0.2 ? this.right.a + turn : !this.touch && this.mouse ? aimAt(this.mouse.x, this.mouse.y) : null,
       assist: this.touch, fire,
     };
   }

@@ -29,7 +29,7 @@ const shape = (p: Flat, path: Path2D, w = 0, pad = w): Shape => {
   return { path, x0: x0 - pad, z0: z0 - pad, x1: x1 + pad, z1: z1 + pad, w };
 };
 
-interface Label { text: string; x: number; z: number; a: number }
+export interface Label { text: string; x: number; z: number; a: number }
 
 /** Неподвижная часть карты. Рисуется один раз по квадратам и дальше берётся готовой картинкой. */
 export class Ground {
@@ -37,7 +37,7 @@ export class Ground {
   private water: Shape[]; private streams: Shape[];
   private streets: Shape[]; private service: Shape[]; private paths: Shape[]; private zebra: Shape[];
   private shadows: Shape[];
-  private labels: Label[] = [];
+  readonly labels: Label[] = [];
   private tiles = new Map<string, HTMLCanvasElement>();
   private scale = 0;
 
@@ -82,10 +82,10 @@ export class Ground {
         }
       }
     }
-    this.labels = taken;
+    this.labels.push(...taken);
   }
 
-  private paint(c: CanvasRenderingContext2D, x0: number, z0: number, x1: number, z1: number, detail: boolean) {
+  private paint(c: CanvasRenderingContext2D, x0: number, z0: number, x1: number, z1: number, detail: boolean, flat = false) {
     const vis = (s: Shape) => s.x1 > x0 && s.x0 < x1 && s.z1 > z0 && s.z0 < z1;
     const strokes = (l: Shape[], color: string, extra = 0) => {
       c.strokeStyle = color;
@@ -121,6 +121,7 @@ export class Ground {
       for (const s of this.streets) if (s.w >= 8 && vis(s)) c.stroke(s.path);
       c.setLineDash([0.55, 0.6]); strokes(this.zebra, PAL.mark);
       c.setLineDash([]);
+      if (flat) return; // в 3D тени настоящие, а названия улиц — отдельные надписи
       c.fillStyle = 'rgba(28,34,54,.30)';
       const all = new Path2D();
       for (const s of this.shadows) if (vis(s)) all.addPath(s.path);
@@ -163,15 +164,25 @@ export class Ground {
     }
   }
 
+  /** Квадрат карты без теней и надписей: покрытие земли для 3D. */
+  texture(i: number, j: number, px: number): HTMLCanvasElement {
+    const cv = document.createElement('canvas'), k = px / TILE;
+    cv.width = cv.height = px;
+    const c = cv.getContext('2d', { alpha: false })!;
+    c.setTransform(k, 0, 0, k, -i * TILE * k, -j * TILE * k);
+    this.paint(c, i * TILE, j * TILE, (i + 1) * TILE, (j + 1) * TILE, true, true);
+    return cv;
+  }
+
   /** Вся карта одной картинкой для мини-карты. */
-  overview(k: number): HTMLCanvasElement {
+  overview(k: number, houses = true): HTMLCanvasElement {
     const { hx, hz } = this.world, cv = document.createElement('canvas');
     cv.width = Math.ceil(hx * 2 * k); cv.height = Math.ceil(hz * 2 * k);
     const c = cv.getContext('2d')!;
     c.setTransform(k, 0, 0, k, hx * k, hz * k);
     this.paint(c, -hx, -hz, hx, hz, false);
     c.fillStyle = '#4a4f5e';
-    for (const b of this.world.map.buildings) c.fill(polyPath(b.p));
+    if (houses) for (const b of this.world.map.buildings) c.fill(polyPath(b.p));
     return cv;
   }
 }

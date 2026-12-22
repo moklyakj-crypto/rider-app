@@ -232,13 +232,13 @@ export class World {
     return hit;
   }
   /** Расстояние до первой стены по лучу (или max). */
-  raycast(x: number, z: number, a: number, max: number): number {
+  raycast(x: number, z: number, a: number, max: number, minLevels = 0): number {
     const dx = Math.cos(a), dz = Math.sin(a);
     let best = max;
     const seen = new Set<number>();
     for (let t = 0; t <= best + BUCKET / 2; t += BUCKET / 2)
       for (const k of this.buildingsNear(x + dx * t, z + dz * t)) {
-        if (seen.has(k)) continue;
+        if (seen.has(k) || this.map.buildings[k].l < minLevels) continue;
         seen.add(k);
         const p = this.map.buildings[k].p;
         for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {

@@ -6,6 +6,7 @@ import { Controls } from './input';
 import { Game, type GameEvent } from './sim/game';
 import { walkLine } from './sim/geom';
 import { type MapData, testMap, World } from './sim/world';
+import { View3D } from './three/view3d';
 import { View } from './view';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -15,8 +16,18 @@ const store = {
 };
 const query = new URLSearchParams(location.search);
 const world = new World(query.get('map') === 'test' ? testMap() : (mapJson as unknown as MapData));
-const view = new View($<HTMLCanvasElement>('view'), world);
-const controls = new Controls($('view'), $('fire'));
+const flat = new View($<HTMLCanvasElement>('view'), world);
+const controls = new Controls($('scene'), $('fire'));
+let deep: View3D | null = null, is3D = store.get('view') !== '2d';
+/** 3D включается, если браузер умеет WebGL; иначе остаётся вид сверху. */
+function setView(want3D: boolean) {
+  if (want3D && !deep) try { deep = new View3D($<HTMLCanvasElement>('view3d'), $<HTMLCanvasElement>('over'), world, controls.touch); } catch (e) { console.warn('WebGL недоступен', e); }
+  is3D = want3D && !!deep;
+  $('view').hidden = is3D; $('view3d').hidden = $('over').hidden = !is3D;
+  $('b-view').textContent = is3D ? 'Вид сверху, 2D' : 'Вид 3D';
+  document.body.classList.toggle('deep', is3D);
+}
+const view = () => (is3D && deep ? deep : flat);
 const sound = new Sound(store.get('mute') === '1');
 const hudMap = $<HTMLCanvasElement>('map');
 
@@ -40,7 +51,7 @@ function newGame() {
   game = new Game(world, Date.now(), start);
   fx = new Fx();
   if (controls.touch) fx.limit = 260;
-  view.reset(game);
+  flat.reset(game); deep?.reset(game);
   lastTick = 11;
 }
 function setMode(m: Mode) {
@@ -80,22 +91,29 @@ $('b-resume').onclick = resume;
 $('b-pause').onclick = () => { if (mode === 'play') setMode('pause'); };
 $('b-mute').onclick = (e) => { toggleMute(); (e.currentTarget as HTMLElement).blur(); };
 $('b-mute2').onclick = toggleMute;
+function toggleView() {
+  const first = !deep;
+  setView(!is3D); store.set('view', is3D ? '3d' : '2d'); slow = seen = 0;
+  if (first) deep?.reset(game);
+}
+$('b-view').onclick = toggleView;
 controls.onKey = (c) => {
   if (c === 'KeyM') toggleMute();
+  if (c === 'KeyV') toggleView();
   if (c === 'KeyP' || c === 'Escape') { if (mode === 'play') setMode('pause'); else if (mode === 'pause') resume(); }
 };
 controls.onMode = () => { document.body.classList.toggle('touch', controls.touch); $('touch').hidden = mode !== 'play' || !controls.touch; };
 const away = () => { if (mode === 'play') setMode('pause'); };
 addEventListener('blur', away);
 document.addEventListener('visibilitychange', () => { if (document.hidden) away(); });
-addEventListener('resize', () => view.resize());
+addEventListener('resize', () => { flat.resize(); deep?.resize(); });
 
 // ---------- табло ----------
 let toastT = 0, lastTick = 11, hudT = 0, streetT = 0;
 const text = (id: string, v: string) => { const e = $(id); if (e.textContent !== v) e.textContent = v; };
 function toast(s: string) { text('toast', s); $('toast').classList.add('on'); toastT = 1.9; }
 function onEvent(e: GameEvent) {
-  fx.on(e); sound.on(e);
+  fx.on(e); sound.on(e); deep?.on(e);
   if (e.t === 'wave') toast(`Волна ${e.n}: роботов больше`);
   if (e.t === 'streak') { const m = $('mult'); m.classList.remove('pop'); void m.offsetWidth; m.classList.add('pop'); }
   if (e.t === 'end') finish();
@@ -113,7 +131,7 @@ function hud(dt: number) {
   if (toastT > 0 && (toastT -= dt) <= 0) $('toast').classList.remove('on');
   if ((hudT -= dt) <= 0) {
     hudT = 0.06;
-    view.minimap(hudMap, game);
+    flat.minimap(hudMap, game);
     const box = $('effects'), on = ([['Быстрая перезарядка', game.tank.rapid], ['Ускорение', game.tank.boost]] as const).filter((x) => x[1] > 0);
     while (box.children.length > on.length) box.lastChild!.remove();
     while (box.children.length < on.length) box.append(document.createElement('div'));
@@ -133,19 +151,19 @@ function frame(now: number) {
   const raw = (now - last) / 1000, dt = Math.min(raw, 0.05);
   last = now;
   if (mode === 'play') {
-    const input = controls.read((x, y) => view.aimAt(game, x, y));
+    const input = controls.read((x, y) => view().aimAt(game, x, y), is3D && deep ? deep.yaw : null);
     const n = Math.ceil(dt / 0.02);
     for (let i = 0; i < n && !game.over; i++) game.step(dt / n, input);
     for (const e of game.events.splice(0)) onEvent(e);
     sound.engine(game.tank.v, mode === 'play');
     // если телефон не успевает, упрощаем картинку
-    if (raw < 0.2) { slow += raw; if (++seen === 90) { if (slow / 90 > 0.024 && view.quality < 2) { view.quality++; view.resize(); } slow = seen = 0; } }
+    if (raw < 0.2) { slow += raw; if (++seen === 90) { if (slow / 90 > 0.024 && view().quality < 2) { view().quality++; view().resize(); } slow = seen = 0; } }
   }
   if (mode !== 'pause') fx.step(dt);
-  view.render(game, fx, mode === 'pause' ? 0 : dt, !controls.touch && mode === 'play' ? controls.mouse : null);
+  view().render(game, fx, mode === 'pause' ? 0 : dt, !controls.touch && mode === 'play' ? controls.mouse : null);
   if (mode === 'play') hud(dt);
   requestAnimationFrame(frame);
 }
-showBest(); showMute(); newGame(); setMode('start'); controls.onMode();
-if (query.has('debug')) Object.assign(window, { __tank: { get game() { return game; }, view, world, get fx() { return fx; } } });
+setView(is3D); showBest(); showMute(); newGame(); setMode('start'); controls.onMode();
+if (query.has('debug')) Object.assign(window, { __tank: { get game() { return game; }, get view() { return view(); }, get deep() { return deep; }, world, get fx() { return fx; } } });
 requestAnimationFrame(frame);
