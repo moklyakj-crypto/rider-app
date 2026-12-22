@@ -13,7 +13,7 @@ const mixHex = (hex: string, k: number) => {
   return `rgb(${[n >> 16, (n >> 8) & 255, n & 255].map((v) => Math.round(Math.min(255, v * k))).join(',')})`;
 };
 
-interface House { b: Building; path: Path2D; cx: number; cz: number; rad: number; h: number; walls: string[]; roof: string; huts: [number, number][]; big: boolean }
+interface House { b: Building; path: Path2D; cx: number; cz: number; rad: number; h: number; walls: string[]; roof: string; huts: [number, number][]; big: boolean; nx: number; nz: number }
 
 export class View {
   private ctx: CanvasRenderingContext2D;
@@ -58,7 +58,14 @@ export class View {
       const x = cx + Math.cos(ea) * (s + 11), z = cz + Math.sin(ea) * (s + 11);
       if ([[2, 2], [-2, 2], [2, -2], [-2, -2]].every(([u, v]) => inPoly(x + u, z + v, p))) huts.push([x, z]);
     }
-    return { b, path, cx, cz, rad, h, walls, roof: ROOFS[(i * 5) % ROOFS.length], huts, big: b.l >= 3 };
+    // место для номера: центр, а у домов буквой «Г» — рядом с самой длинной стеной
+    let nx = cx, nz = cz;
+    if (!inPoly(cx, cz, p)) for (let k = 0; k < p.length; k += 2) {
+      const n = (k + 2) % p.length, dx = p[n] - p[k], dz = p[n + 1] - p[k + 1];
+      if (Math.hypot(dx, dz) === best) { nx = (p[k] + p[n]) / 2 - (dz / best) * 6; nz = (p[k + 1] + p[n + 1]) / 2 + (dx / best) * 6; }
+    }
+    const free = huts.filter(([x, z]) => Math.hypot(x - nx, z - nz) > 7);
+    return { b, path, cx, cz, rad, h, walls, roof: ROOFS[(i * 5) % ROOFS.length], huts: free, big: b.l >= 3, nx, nz };
   }
 
   resize() {
@@ -281,8 +288,14 @@ export class View {
         ctx.fillStyle = '#b9b7b0'; ctx.fillRect(x - 1.6, z - 1.6, 3.4, 3.2);
       }
       if (h.b.n) {
-        ctx.font = '700 4px "Arial Narrow", Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillStyle = 'rgba(255,255,255,.85)'; if (inPoly(h.cx, h.cz, p)) ctx.fillText(h.b.n, h.cx, h.cz);
+        // номер дома на крыше; дома по Хабаровской — на синей табличке
+        const main = h.b.s === 'Хабаровская улица', w = h.b.n.length * 1.9 + 2.4;
+        ctx.font = '700 3.6px "Arial Narrow", Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        if (main) {
+          ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.roundRect(h.nx - w / 2 - 0.3, h.nz - 2.7, w + 0.6, 5.4, 1); ctx.fill();
+          ctx.fillStyle = '#123a80'; ctx.beginPath(); ctx.roundRect(h.nx - w / 2, h.nz - 2.4, w, 4.8, 0.8); ctx.fill();
+        }
+        ctx.fillStyle = main ? '#fff' : 'rgba(255,255,255,.8)'; ctx.fillText(h.b.n, h.nx, h.nz + 0.2);
       }
       ctx.globalAlpha = 1;
     }
