@@ -49,11 +49,12 @@ function setMode(m: Mode) {
   $('hud').hidden = m === 'start';
   $('touch').hidden = m !== 'play' || !controls.touch;
   controls.clear();
-  if (m !== 'play') { sound.engine(0, false); document.querySelector<HTMLElement>(`#s-${m} .go`)?.focus(); }
+  if (m !== 'play') { sound.engine(0, false); if (!controls.touch) document.querySelector<HTMLElement>(`#s-${m} .go`)?.focus({ preventScroll: true }); }
 }
 function play() { sound.unlock(); newGame(); setMode('play'); }
 function resume() { sound.unlock(); setMode('play'); }
 function finish() {
+  hud(0);
   const record = game.score > best;
   if (record) { best = game.score; store.set('best', String(best)); }
   $('end-title').textContent = record ? 'Новый рекорд!' : 'Время вышло';
