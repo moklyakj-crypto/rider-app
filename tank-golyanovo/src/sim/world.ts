@@ -1,6 +1,10 @@
 import { type Flat, inPoly, nearSeg, rng, walkLine } from './geom';
 
-export interface Building { p: Flat; l: number; i?: Flat[]; s?: string; n?: string }
+export interface Building { p: Flat; l: number; i?: Flat[]; s?: string; n?: string;
+  /** подъезды подряд: x, z, нормаль наружу x и z, номер (0 — неизвестен) */
+  e?: number[];
+  /** магазинная пристройка со сплошным остеклением */
+  shop?: number }
 export interface Road { p: Flat; w: number; n?: string; s?: number }
 export interface Path { p: Flat; w: number; x?: number }
 export type AreaKind = 'park' | 'wood' | 'grass' | 'pitch' | 'parking';
@@ -12,10 +16,16 @@ export interface MapData {
   water: Flat[]; streams: Flat[]; fences: Flat[];
   trees: number[]; benches: number[]; gates: number[];
   /** магазины и кафе; own — занимает всё здание, g — в данных нет названия, только вид */
-  signs: { x: number; z: number; t: string; c: string; own?: number; g?: number }[];
+  signs: { x: number; z: number; t: string; c: string; own?: number; g?: number; brand?: string }[];
+  /** машины у дома: x, z, угол */
+  cars?: number[];
+  /** остановки: место павильона, направление к дороге, название, маршруты */
+  stops?: { x: number; z: number; nx: number; nz: number; t: string; r: string }[];
+  /** замкнутая трасса электробуса и номера, которые по ней ходят */
+  bus?: Flat; routes?: string[];
 }
 
-export type PropKind = 'tree' | 'bench' | 'fence' | 'lamp';
+export type PropKind = 'tree' | 'bench' | 'fence' | 'lamp' | 'car' | 'stop';
 export interface Prop { id: number; kind: PropKind; x: number; z: number; a: number; r: number; size: number; alive: boolean }
 
 // признаки клеток растра
@@ -132,10 +142,19 @@ export class World {
     for (const [dx, dz] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) if (this.at(x + dx, z + dz) & bits) return false;
     return true;
   }
+  /** Место занято машиной или остановкой. */
+  private crowded(x: number, z: number) {
+    let hit = false;
+    this.propsNear(x, z, 2, (p) => { if (p.kind === 'car' || p.kind === 'stop') hit = true; });
+    return hit;
+  }
   private placeProps() {
     const m = this.map, rnd = rng(77);
     for (let i = 0; i < m.trees.length; i += 2) this.addProp('tree', m.trees[i], m.trees[i + 1], rnd() * 6, 0.5, 0.8 + rnd() * 0.5);
     for (let i = 0; i < m.benches.length; i += 2) this.addProp('bench', m.benches[i], m.benches[i + 1], rnd() * 3, 0.8, 1);
+    for (const s of m.stops ?? []) this.addProp('stop', s.x, s.z, Math.atan2(s.nz, s.nx) - Math.PI / 2, 1.5, 1);
+    const cars = m.cars ?? [];
+    for (let i = 0; i < cars.length; i += 3) this.addProp('car', cars[i], cars[i + 1], cars[i + 2], 1.45, 1);
     // заборы — звеньями по 3 м, с проёмами на дорожках и у ворот
     for (const f of m.fences) walkLine(f, 3, 1.5, (x, z, a) => {
       if (this.at(x, z) & (C.ROAD | C.WALK | C.BUILD)) return;
@@ -149,7 +168,7 @@ export class World {
       let k = 0;
       walkLine(r.p, 34, 10, (x, z, a) => {
         const s = k++ % 2 ? 1 : -1, d = (r.w / 2 + 1) * s, lx = x - Math.sin(a) * d, lz = z + Math.cos(a) * d;
-        if (this.freeAround(lx, lz, 1, C.BUILD | C.ROAD | C.WATER)) this.addProp('lamp', lx, lz, a - (Math.PI / 2) * s, 0.35, 1);
+        if (this.freeAround(lx, lz, 1, C.BUILD | C.ROAD | C.WATER) && !this.crowded(lx, lz)) this.addProp('lamp', lx, lz, a - (Math.PI / 2) * s, 0.35, 1);
       });
     }
     for (const p of m.paths) if (!p.x) walkLine(p.p, 46, 14 + rnd() * 20, (x, z, a) => {
@@ -159,7 +178,7 @@ export class World {
     // деревья во дворах
     for (let z = -this.hz + 5; z < this.hz; z += 9) for (let x = -this.hx + 5; x < this.hx; x += 9) {
       const tx = x + (rnd() - 0.5) * 7, tz = z + (rnd() - 0.5) * 7, c = this.at(tx, tz), roll = rnd();
-      if (!this.freeAround(tx, tz, 3.4, C.BUILD) || !this.freeAround(tx, tz, 1.6, C.ROAD | C.WALK | C.WATER | C.PARKING | C.FENCE)) continue;
+      if (!this.freeAround(tx, tz, 3.4, C.BUILD) || !this.freeAround(tx, tz, 1.6, C.ROAD | C.WALK | C.WATER | C.PARKING | C.FENCE) || this.crowded(tx, tz)) continue;
       if (roll < (c & C.WOOD ? 0.85 : c & C.GREEN ? 0.45 : 0.3)) this.addProp('tree', tx, tz, rnd() * 6, 0.5, 0.75 + rnd() * 0.6);
     }
   }

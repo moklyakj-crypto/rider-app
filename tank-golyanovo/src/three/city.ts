@@ -1,9 +1,12 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { FLOOR, Ground, PAL, TILE } from '../ground';
 import { inPoly, wrap } from '../sim/geom';
 import type { Prop, PropKind, World } from '../sim/world';
 import { placeSigns, type Sign } from '../signs';
-import { box, cyl, merge, part } from './parts';
+import { dodoFront, dodoMark } from '../dodo';
+import { carColor } from '../fx';
+import { box, cyl, merge, part, slab } from './parts';
 
 const CHUNK = 128;
 const WALLS = ['#f1e6d2', '#dbe6ec', '#f6dcb6', '#dfe9cf', '#eccdb8', '#cfdbe8', '#f3eee2'];
@@ -92,9 +95,18 @@ const PROP_GEO: Record<PropKind, () => THREE.BufferGeometry> = {
   ]),
   bench: () => merge([box(1.9, 0.09, 0.5, '#a8703a', 0, 0.5, -0.05), box(1.9, 0.45, 0.08, '#8f5c2c', 0, 0.85, 0.26), box(0.1, 0.5, 0.45, '#3c4048', -0.75, 0.25, 0), box(0.1, 0.5, 0.45, '#3c4048', 0.75, 0.25, 0)]),
   fence: () => merge([box(3, 0.09, 0.08, '#f0c94a', 0, 0.95, 0), box(3, 0.09, 0.08, '#4d9a63', 0, 0.35, 0), ...[-1.45, -0.87, -0.29, 0.29, 0.87].map((x) => box(0.09, 1.1, 0.09, x < -1 ? '#4d9a63' : '#f0c94a', x, 0.55, 0))]),
+  car: () => merge([ // длиной вдоль x; белый кузов красится цветом машины
+    box(4.3, 0.62, 1.78, '#ffffff', 0, 0.68, 0), slab([[-1.55, 0], [-1.15, 0.62], [0.55, 0.62], [1.2, 0]], 1.62, '#2a3744', 0.98), box(1.75, 0.08, 1.56, '#ffffff', -0.3, 1.63, 0),
+    ...[-1.35, 1.35].flatMap((x) => [cyl(0.34, 0.34, 1.84, 10, '#1b1d21', x, 0.34, 0, [Math.PI / 2, 0, 0]), cyl(0.18, 0.18, 1.88, 8, '#aeb4bb', x, 0.34, 0, [Math.PI / 2, 0, 0])]),
+    ...[-0.62, 0.62].flatMap((z) => [box(0.06, 0.16, 0.36, '#fff3c9', 2.15, 0.78, z), box(0.06, 0.18, 0.34, '#c3271f', -2.15, 0.8, z)]),
+    box(0.05, 0.13, 0.55, '#dfe3e8', 2.17, 0.5, 0), box(0.05, 0.13, 0.55, '#dfe3e8', -2.17, 0.55, 0)]),
+  stop: () => merge([ // открытая сторона смотрит на +z
+    box(4.4, 0.12, 1.7, '#3a4552', 0, 2.55, 0), box(4.2, 2.1, 0.05, '#a9c6d4', 0, 1.4, -0.72), box(0.05, 2.1, 1.1, '#a9c6d4', -2.1, 1.4, -0.2),
+    ...[-2.1, 2.1].flatMap((x) => [box(0.1, 2.5, 0.1, '#3a4552', x, 1.25, -0.72), box(0.1, 2.5, 0.1, '#3a4552', x, 1.25, 0.6)]), box(2.6, 0.1, 0.42, '#9c6b3a', -0.3, 0.5, -0.42), box(2.4, 0.45, 0.08, '#3a4552', -0.3, 0.24, -0.42)]),
   lamp: () => merge([cyl(0.1, 0.17, 8, 5, '#7d848f', 0, 4, 0), box(1.7, 0.1, 0.1, '#7d848f', 0.8, 8, 0), box(0.75, 0.14, 0.32, '#fff6cf', 1.6, 7.93, 0)]),
 };
 
+const merge2 = (a: THREE.BufferGeometry, b: THREE.BufferGeometry) => mergeGeometries([a, b])!;
 const M = new THREE.Matrix4(), P = new THREE.Vector3(), Q = new THREE.Quaternion(), Q2 = new THREE.Quaternion(), S = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), AX = new THREE.Vector3(), C = new THREE.Color();
 interface Slot { mesh: THREE.InstancedMesh; i: number }
 
@@ -107,10 +119,11 @@ export class City {
   private falling = new Map<number, { p: Prop; a: number; t: number }>();
   private thin = new Map<number, number>();
   private labels: { m: THREE.Mesh; a: number }[] = [];
+  private boards = new Map<number, THREE.Mesh>();
   tilePx = 1024;
 
   constructor(private world: World, readonly ground: Ground) {
-    this.makeGround(); this.makeHouses(); this.makeSigns(); this.makeProps(); this.makeLabels();
+    this.makeGround(); this.makeHouses(); this.makeSigns(); this.makeProps(); this.makePorches(); this.makeStops(); this.makeLabels();
   }
 
   // ---------- земля ----------
@@ -165,8 +178,13 @@ export class City {
         const a = [r[k], 0, r[k + 1]], c = [r[j], 0, r[j + 1]], at = (q: number[], y: number) => [q[0], y, q[2]];
         const u0 = ((i * 3 + k) % 4) / 4, u1 = u0 + cells / 4, v1 = b.l / 4;
         const uv = wins ? [u0, 0, u0, v1, u1, v1, u1, 0] : [...plain, ...plain, ...plain, ...plain];
-        m.quad(at(a, 0), at(a, H), at(c, H), at(c, 0), n, uv, shop ? '#e9e4d6' : wall);
-        m.quad(at(a, H), at(a, H + 0.7), at(c, H + 0.7), at(c, H), n, [...plain, ...plain, ...plain, ...plain], shop ? '#1f7a45' : '#d8d3c8');
+        m.quad(at(a, 0), at(a, H), at(c, H), at(c, 0), n, uv, shop ? '#e9e4d6' : b.shop ? '#8d9196' : wall);
+        if (b.shop && L > 1.5) { // сплошное остекление магазинной пристройки
+          const off = (q: number[], t: number, y: number, o: number) => [q[0] + (dx / L) * t + n[0] * o, y, q[2] + (dz / L) * t + n[2] * o], flat4 = [...plain, ...plain, ...plain, ...plain], bays = Math.max(1, Math.round(L / 2.3));
+          m.quad(off(a, 0.25, 0.55, 0.04), off(a, 0.25, 2.65, 0.04), off(a, L - 0.25, 2.65, 0.04), off(a, L - 0.25, 0.55, 0.04), n, flat4, '#4b6474');
+          for (let q = 0; q <= bays; q++) { const t = 0.25 + ((L - 0.5) * q) / bays; m.quad(off(a, t - 0.06, 0.55, 0.07), off(a, t - 0.06, 2.65, 0.07), off(a, t + 0.06, 2.65, 0.07), off(a, t + 0.06, 0.55, 0.07), n, flat4, '#c9ced2'); }
+        }
+        m.quad(at(a, H), at(a, H + 0.7), at(c, H + 0.7), at(c, H), n, [...plain, ...plain, ...plain, ...plain], shop ? '#1f7a45' : b.shop ? '#6e7379' : '#d8d3c8');
         if (b.l >= 5) m.quad([a[0] + n[0] * 0.06, 0, a[2] + n[2] * 0.06], [a[0] + n[0] * 0.06, 0.9, a[2] + n[2] * 0.06], [c[0] + n[0] * 0.06, 0.9, c[2] + n[2] * 0.06], [c[0] + n[0] * 0.06, 0, c[2] + n[2] * 0.06], n, [...plain, ...plain, ...plain, ...plain], '#8b8781');
       }
       const V = (r: number[]) => { const o: THREE.Vector2[] = []; for (let k = 0; k < r.length; k += 2) o.push(new THREE.Vector2(r[k], r[k + 1])); return o; };
@@ -209,7 +227,7 @@ export class City {
       m.quad([x - rx * q, y - d, z - rz * q], [x + rx * q, y - d, z + rz * q], [x + rx * q, y + d, z + rz * q], [x - rx * q, y + d, z - rz * q], [nx, 0, nz],
         [uv[0], uv[1], uv[2], uv[1], uv[2], uv[3], uv[0], uv[3]], W);
     };
-    const shops = (s: Sign) => plate(s.x - s.nx * (s.d / 2 - 0.22), 3.5 + s.row * 2.1, s.z - s.nz * (s.d / 2 - 0.22), s.nx, s.nz, s.w, s.d, s.text, s.color);
+    const shops = (s: Sign) => s.brand === 'dodo' ? this.dodo(s) : plate(s.x - s.nx * (s.d / 2 - 0.22), 3.5 + s.row * 2.1, s.z - s.nz * (s.d / 2 - 0.22), s.nx, s.nz, s.w, s.d, s.text, s.color);
     const both = (x: number, y: number, z: number, nx: number, nz: number, w: number, h: number, t: string, c: string) => { plate(x, y, z, nx, nz, w, h, t, c); plate(x - nx * 0.05, y, z - nz * 0.05, -nx, -nz, w, h, t, c); };
     for (const l of onHouse.values()) l.forEach(shops);
     for (const s of stands) both(s.x, 2.6, s.z, 0, 1, s.w, s.d, s.text, s.color);
@@ -226,13 +244,61 @@ export class City {
         if (title && e.L > 24) { const [x, z] = on(e.L / 2, 0.3); both(x, H + 3, z, uz, -ux, title.length * 2.35, 4.4, title, '#1f7a45'); }
         if (b.n && e.L > 7) {
           const main = b.s === 'Хабаровская улица', w = Math.max(2, b.n.length * 0.75 + 0.9);
-          for (const t of e.L > 40 ? [w / 2 + 1, e.L - w / 2 - 1] : [w / 2 + 0.6]) { const [x, z] = on(t, 0.14); plate(x, Math.min(H - 0.8, 5.9 + (onHouse.has(k) ? 4.2 : 0)), z, uz, -ux, w, 1.4, b.n, main ? '#123a80' : '#5d6675'); }
+          for (const t of e.L > 40 ? [w / 2 + 1, e.L - w / 2 - 1] : [w / 2 + 0.6]) { const [x, z] = on(t, 0.14); plate(x, b.shop ? H + 1.4 : Math.min(H - 0.8, 5.9 + (onHouse.has(k) ? 4.2 : 0)), z, uz, -ux, w, 1.4, b.n, main ? '#123a80' : '#5d6675'); }
         }
       }
     });
+    // номера подъездов на козырьках
+    for (const b of roofs) for (let i = 0; i < (b.e?.length ?? 0); i += 5) {
+      const [x, z, nx, nz, no] = b.e!.slice(i, i + 5);
+      if (no) plate(x + nx * 1.52, 2.86, z + nz * 1.52, nx, nz, 1.9, 0.42, `Подъезд ${no}`, '#123a80');
+    }
     const tex = new THREE.CanvasTexture(atlas.cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
     const mesh = new THREE.Mesh(m.geometry(), new THREE.MeshLambertMaterial({ map: tex, emissive: '#fff', emissiveMap: tex, emissiveIntensity: 0.25 }));
     mesh.frustumCulled = false; this.group.add(mesh);
+  }
+  /** «Додо Пицца»: вывеска, витрина и знак-флажок на углу. */
+  private dodo(s: Sign) {
+    const mat = (cv: HTMLCanvasElement) => { const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return new THREE.MeshLambertMaterial({ map: t, emissive: '#fff', emissiveMap: t, emissiveIntensity: 0.3 }); };
+    const g = new THREE.Group(), out = 0.16 - s.d / 2; // к стене
+    g.position.set(s.x + s.nx * out, 0, s.z + s.nz * out); g.rotation.y = Math.atan2(s.nx, s.nz);
+    const front = new THREE.Mesh(new THREE.PlaneGeometry(s.w, 4), mat(dodoFront())); front.position.y = 2.55; g.add(front);
+    const cv = document.createElement('canvas'); cv.width = cv.height = 256; dodoMark(cv.getContext('2d')!, 0, 0, 256);
+    const m = mat(cv); m.transparent = true;
+    for (const side of [1, -1]) { const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.5), m); flag.position.set(s.w / 2 + 0.1 + side * 0.02, 3.6, 0.9); flag.rotation.y = (side * Math.PI) / 2; g.add(flag); }
+    this.group.add(g);
+  }
+  /** Подъезды: дверь, козырёк на столбиках, ступенька. */
+  private makePorches() {
+    const geo = merge([box(3, 2.55, 0.12, '#8f8574', 0, 1.27, 0.06), box(1.25, 2.1, 0.12, '#5a3b28', -0.35, 1.2, 0.14), box(0.62, 1.5, 0.1, '#5f7f9e', 0.95, 1.4, 0.13), box(0.08, 0.5, 0.08, '#d7dade', 0.1, 1.15, 0.23),
+      box(0.22, 0.32, 0.06, '#c9ced4', -1.2, 1.45, 0.15), box(3.4, 0.16, 1.5, '#b9b2a4', 0, 2.68, 0.75), box(2.6, 0.15, 1.4, '#9b978e', 0, 0.075, 0.8), box(0.1, 2.6, 0.1, '#5d6675', -1.5, 1.3, 1.38), box(0.1, 2.6, 0.1, '#5d6675', 1.5, 1.3, 1.38)]);
+    const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), lists = new Map<string, number[][]>();
+    for (const b of this.world.map.buildings) for (let i = 0; i < (b.e?.length ?? 0); i += 5) {
+      const q = b.e!.slice(i, i + 5), k = Math.floor(q[0] / CHUNK) + ',' + Math.floor(q[1] / CHUNK), l = lists.get(k);
+      if (l) l.push(q); else lists.set(k, [q]);
+    }
+    for (const l of lists.values()) {
+      const m = new THREE.InstancedMesh(geo, mat, l.length);
+      l.forEach(([x, z, nx, nz], i) => m.setMatrixAt(i, M.compose(P.set(x, 0, z), Q.setFromAxisAngle(UP, Math.atan2(nx, nz)), S.set(1, 1, 1))));
+      m.castShadow = m.receiveShadow = true; m.computeBoundingSphere(); this.group.add(m);
+      const c = m.boundingSphere!.center; this.far.push({ o: m, x: c.x, z: c.z });
+    }
+  }
+  /** Таблички остановок: название и номера автобусов. */
+  private makeStops() {
+    const stops = this.world.map.stops ?? [];
+    for (const p of this.world.props) {
+      const s = p.kind === 'stop' && stops.find((q) => q.x === p.x && q.z === p.z);
+      if (!s) continue;
+      const cv = document.createElement('canvas'), c = cv.getContext('2d')!; cv.width = 512; cv.height = 128;
+      c.fillStyle = '#fff'; c.fillRect(0, 0, 512, 128); c.fillStyle = '#1557c0'; c.fillRect(4, 4, 504, 58);
+      c.textBaseline = 'middle'; c.textAlign = 'left'; c.fillStyle = '#fff'; c.fillRect(14, 12, 42, 42);
+      c.font = `700 36px ${FACE}`; c.fillText(s.t, 68, 34, 430); c.fillStyle = '#1557c0'; c.font = `900 34px ${FACE}`; c.textAlign = 'center'; c.fillText('А', 35, 34);
+      c.fillStyle = '#10203f'; c.font = `700 38px ${FACE}`; c.fillText(s.r, 256, 96, 492);
+      const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+      const m = new THREE.Mesh(merge2(new THREE.PlaneGeometry(4.4, 1.1).translate(0, 3.2, 0.03), new THREE.PlaneGeometry(4.4, 1.1).rotateY(Math.PI).translate(0, 3.2, -0.03)), new THREE.MeshLambertMaterial({ map: t, emissive: '#fff', emissiveMap: t, emissiveIntensity: 0.25 }));
+      m.position.set(p.x, 0, p.z); m.rotation.y = -p.a; this.group.add(m); this.boards.set(p.id, m); this.far.push({ o: m, x: p.x, z: p.z });
+    }
   }
   private makeLabels() {
     const made = new Map<string, { mat: THREE.Material; geo: THREE.PlaneGeometry }>();
@@ -262,7 +328,7 @@ export class City {
       l.forEach((p, i) => {
         this.slots[p.id] = { mesh: m, i }; this.pose(p, 0, 0, 1);
         const v = (p.id * 37) % 10;
-        m.setColorAt(i, p.kind === 'tree' ? C.setRGB(0.86 + v * 0.03, 0.9 + (v % 4) * 0.05, 0.8 + (v % 3) * 0.1) : C.set('#fff'));
+        m.setColorAt(i, p.kind === 'tree' ? C.setRGB(0.86 + v * 0.03, 0.9 + (v % 4) * 0.05, 0.8 + (v % 3) * 0.1) : p.kind === 'car' ? C.set(carColor(p.id)) : C.set('#fff'));
       });
       m.castShadow = true; m.receiveShadow = l[0].kind !== 'tree'; m.computeBoundingSphere(); this.group.add(m);
       const c = m.boundingSphere!.center; this.far.push({ o: m, x: c.x, z: c.z });
@@ -270,8 +336,14 @@ export class City {
   }
   /** fall 0…1 — насколько предмет упал в сторону a; thin — приплюснуть, чтобы не закрывал танк. */
   private pose(p: Prop, a: number, fall: number, thin: number) {
-    const s = this.slots[p.id];
+    const s = this.slots[p.id], flat = p.kind === 'car' || p.kind === 'stop';
     Q.setFromAxisAngle(UP, -p.a);
+    if (flat) { // машину и павильон танк сплющивает
+      const h = p.kind === 'car' ? 1 - fall * 0.62 : 1 - fall * 0.9, board = this.boards.get(p.id);
+      if (board) { board.scale.y = h; board.position.y = 0; }
+      s.mesh.setMatrixAt(s.i, M.compose(P.set(p.x, 0, p.z), Q, S.set(1 + fall * 0.06, h * thin, 1 + fall * 0.12))); s.mesh.instanceMatrix.needsUpdate = true;
+      return;
+    }
     if (fall) { AX.set(Math.sin(a), 0, -Math.cos(a)); Q.premultiply(Q2.setFromAxisAngle(AX, -fall * Math.PI * (p.kind === 'tree' ? 0.46 : 0.49))); }
     const k = p.kind === 'tree' ? p.size : 1, low = p.kind === 'tree' || !fall ? 1 : 0.8;
     s.mesh.setMatrixAt(s.i, M.compose(P.set(p.x, fall && p.kind !== 'tree' ? 0.1 : 0, p.z), Q, S.set(k * low, k * thin, k * low)));

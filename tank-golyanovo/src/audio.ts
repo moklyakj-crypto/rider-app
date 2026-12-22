@@ -52,10 +52,14 @@ export class Sound {
       case 'shoot': this.hiss(0.28, 0.7, 3200, 180); this.tone('sine', 170, 38, 0.3, 0.9); break;
       case 'explode': this.hiss(0.7, 0.55, 1300, 60); this.tone('sine', 95, 28, 0.5, 0.6); break;
       case 'kill':
+        if (e.crush) { this.hiss(0.32, 0.6, 2400, 260, 'bandpass'); this.tone('square', 210, 55, 0.22, 0.22); }
         this.tone('square', 880 + e.mult * 90, 1500 + e.mult * 120, 0.09, 0.12); this.tone('triangle', 1300 + e.mult * 90, 1900, 0.14, 0.16, 0.08);
         for (let i = 0; i < 4; i++) this.tone('triangle', 500 + Math.random() * 1600, 260, 0.06, 0.12, 0.2 + i * 0.07 + Math.random() * 0.05); break;
       case 'dent': this.tone('square', 1500, 620, 0.2, 0.16); this.tone('triangle', 2350, 1900, 0.35, 0.16); break;
-      case 'break': this.hiss(0.16, 0.35, 2600, 700, 'bandpass'); break;
+      case 'horn': for (const f of [392, 494]) { this.tone('sawtooth', f, f * 0.99, 0.32, 0.09); this.tone('sawtooth', f, f * 0.99, 0.4, 0.09, 0.42); } break;
+      case 'break':
+        if (e.p.kind === 'car') { this.hiss(0.45, 0.7, 3600, 300, 'bandpass'); this.tone('square', 160, 45, 0.3, 0.25); break; }
+        this.hiss(0.16, 0.35, 2600, 700, 'bandpass'); break;
       case 'bump': this.hiss(0.18, 0.4, 420, 70); this.tone('sine', 80, 40, 0.18, 0.5); break;
       case 'bonus': [523, 659, 784, 1047].forEach((f, i) => this.tone('triangle', f, f, 0.16, 0.22, i * 0.07)); break;
       case 'wave': [330, 330, 494].forEach((f, i) => this.tone('sawtooth', f, f, 0.14, 0.09, i * 0.15)); break;

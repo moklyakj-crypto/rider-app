@@ -1,6 +1,8 @@
 import { FLOOR, Ground, polyPath } from './ground';
 import { placeSigns, type Sign } from './signs';
-import { type Bit, type Fx, SKIN } from './fx';
+import { dodoTitle } from './dodo';
+import { type Bus, BUS } from './sim/bus';
+import { type Bit, carColor, type Fx, SKIN } from './fx';
 import { type Bonus, type Game, KINDS, type Robot } from './sim/game';
 import { type Flat, inPoly, TAU } from './sim/geom';
 import type { Building, World } from './sim/world';
@@ -175,7 +177,11 @@ export class View {
       if (p.kind === 'lamp') { ctx.fillStyle = 'rgba(28,34,54,.3)'; ctx.fillRect(p.x, p.z - 0.1, 2.6, 0.2); lamps.push([p.x, p.z, p.a]); return; }
       const c = Math.cos(p.a), s = Math.sin(p.a);
       ctx.save(); ctx.transform(c, s, -s, c, p.x, p.z);
-      if (p.kind === 'fence') {
+      if (p.kind === 'car') this.car(p.id);
+      else if (p.kind === 'stop') {
+        ctx.fillStyle = 'rgba(28,34,54,.28)'; ctx.fillRect(-2, -0.6, 4.7, 2); ctx.fillStyle = '#3a4552'; ctx.fillRect(-2.2, -0.85, 4.4, 1.7);
+        ctx.fillStyle = '#1557c0'; ctx.fillRect(-2, -0.65, 1.3, 1.3); ctx.fillStyle = '#fff'; ctx.font = '700 1.1px Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('А', -1.35, 0.06);
+      } else if (p.kind === 'fence') {
         ctx.fillStyle = 'rgba(28,34,54,.28)'; ctx.fillRect(-1.5, 0.05, 3, 0.55);
         ctx.fillStyle = p.id % 2 ? '#d9b23c' : '#4d8f5b'; ctx.fillRect(-1.5, -0.14, 3, 0.28);
         ctx.fillStyle = '#5a5140'; ctx.fillRect(-1.55, -0.2, 0.22, 0.4);
@@ -190,6 +196,8 @@ export class View {
     for (const b of fx.bits) if (b.h <= 0.05 && vis(b.x, b.z)) this.bit(b, at);
     at(0);
     for (const b of g.bonuses) if (vis(b.x, b.z)) this.bonus(b);
+    for (const b of g.buses) if (vis(b.x, b.z, 9)) this.bus(b, at);
+    at(0);
     for (const r of g.robots) if (vis(r.x, r.z)) this.robot(r, at);
     at(0);
     this.tank(g, at);
@@ -245,11 +253,34 @@ export class View {
       ctx.fillStyle = '#c9a573'; ctx.beginPath(); ctx.arc(-0.3, 0, 0.3, 0, TAU); ctx.fill();
     } else if (kind === 'lamp') {
       ctx.rotate(fall); ctx.fillStyle = '#6b7280'; ctx.fillRect(0, -0.12, 6, 0.24); ctx.fillStyle = '#c7ccd4'; ctx.fillRect(5.6, -0.3, 0.9, 0.6);
+    } else if (kind === 'car' || kind === 'stop') {
+      ctx.rotate(a); ctx.fillStyle = '#565b62'; ctx.beginPath(); ctx.moveTo(-2.3, -0.8); ctx.lineTo(0.3, -1.1); ctx.lineTo(2.3, -0.7); ctx.lineTo(2.1, 0.9); ctx.lineTo(-0.4, 0.75); ctx.lineTo(-2.2, 1.1); ctx.fill();
+      ctx.fillStyle = '#9fb7c4'; ctx.fillRect(-1, -0.4, 1.3, 0.7);
     } else {
       ctx.rotate(a);
       ctx.fillStyle = kind === 'fence' ? '#a58a36' : '#8a5a2d';
       ctx.fillRect(-1.1, -0.5, 1.3, 0.2); ctx.rotate(0.5); ctx.fillRect(-0.2, 0.2, 1.4, 0.2);
     }
+    ctx.restore();
+  }
+
+  private car(id: number) {
+    const { ctx } = this;
+    ctx.fillStyle = 'rgba(28,34,54,.3)'; ctx.fillRect(-1.9, -0.6, 4.4, 1.9);
+    ctx.fillStyle = carColor(id); ctx.beginPath(); ctx.roundRect(-2.15, -0.89, 4.3, 1.78, 0.4); ctx.fill();
+    ctx.fillStyle = '#2a3744'; ctx.beginPath(); ctx.roundRect(-1.55, -0.76, 2.75, 1.52, 0.3); ctx.fill();
+    ctx.fillStyle = carColor(id); ctx.fillRect(-1.1, -0.68, 1.6, 1.36);
+    ctx.fillStyle = '#fff3c9'; ctx.fillRect(2, -0.75, 0.14, 0.35); ctx.fillRect(2, 0.4, 0.14, 0.35);
+  }
+  private bus(b: Bus, at: (h: number) => void) {
+    const { ctx } = this, c = Math.cos(b.a), s = Math.sin(b.a), h = BUS.half, w = BUS.wide;
+    ctx.save(); ctx.transform(c, s, -s, c, b.x + 1, b.z + 0.8); ctx.fillStyle = 'rgba(28,34,54,.32)'; ctx.fillRect(-h, -w, h * 2, w * 2); ctx.restore();
+    ctx.save(); ctx.transform(c, s, -s, c, b.x, b.z); ctx.fillStyle = '#0f4ea8'; ctx.fillRect(-h, -w, h * 2, w * 2); ctx.restore();
+    at(3); ctx.save(); ctx.transform(c, s, -s, c, b.x, b.z);
+    ctx.fillStyle = '#1668d8'; ctx.beginPath(); ctx.roundRect(-h, -w, h * 2, w * 2, 0.4); ctx.fill();
+    ctx.fillStyle = '#e9eef4'; ctx.fillRect(-4.9, -0.95, 4.4, 1.9); ctx.fillStyle = '#1a2530'; ctx.fillRect(h - 0.5, -1.05, 0.35, 2.1);
+    if (c < 0) ctx.rotate(Math.PI);
+    ctx.fillStyle = '#fff'; ctx.font = '700 1.7px "Arial Narrow", Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(b.route, c < 0 ? -2.2 : 2.2, 0.1);
     ctx.restore();
   }
 
@@ -300,6 +331,18 @@ export class View {
       };
       wall(p, false);
       for (const hole of h.b.i ?? []) wall(hole, true);
+      if (h.b.e) {
+        // козырьки подъездов
+        const s = S * lift(2.7), e = h.b.e;
+        ctx.setTransform(s, 0, 0, s, ox - cx * s, oy - cz * s); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '700 1.2px Arial, sans-serif';
+        for (let i = 0; i < e.length; i += 5) {
+          const x = e[i] + e[i + 2] * 0.8, z = e[i + 1] + e[i + 3] * 0.8;
+          if (x < x0 - 4 || x > x1 + 4 || z < z0 - 4 || z > z1 + 4) continue;
+          ctx.save(); ctx.translate(x, z); ctx.rotate(Math.atan2(e[i + 3], e[i + 2]) - Math.PI / 2); ctx.fillStyle = '#b9b2a4'; ctx.fillRect(-1.7, -0.8, 3.4, 1.6); ctx.restore();
+          if (e[i + 4]) { ctx.fillStyle = '#123a80'; ctx.fillText(String(e[i + 4]), x, z + 0.06); }
+        }
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+      }
       if (h.signs.length) {
         const s = S * lift(3.5);
         ctx.setTransform(s, 0, 0, s, ox - cx * s, oy - cz * s);
@@ -344,6 +387,7 @@ export class View {
     const { ctx } = this, c = Math.cos(g.a), s = Math.sin(g.a), w = g.w / 2, d = g.d / 2, base = ctx.globalAlpha;
     if (movers.some((m) => Math.abs((m.x - g.x) * c + (m.z - g.z) * s) < w + 1 && Math.abs((m.z - g.z) * c - (m.x - g.x) * s) < d + 1)) ctx.globalAlpha = base * 0.5;
     ctx.save(); ctx.transform(c, s, -s, c, g.x, g.z);
+    if (g.brand === 'dodo') { ctx.translate(-w, -d); dodoTitle(ctx, g.w, g.d); ctx.restore(); ctx.globalAlpha = base; return; }
     ctx.fillStyle = '#fff'; ctx.fillRect(-w, -d, g.w, g.d);
     ctx.fillStyle = g.color; ctx.fillRect(-w + 0.16, -d + 0.16, g.w - 0.32, g.d - 0.32);
     ctx.font = g.font; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -492,6 +536,7 @@ export class View {
     c.drawImage(this.overview, -W.hx, -W.hz, this.overview.width / o, this.overview.height / o);
     const lim = span / 2 - 5;
     for (const b of g.bonuses) { c.fillStyle = '#9ff0c0'; c.strokeStyle = '#0f2a5c'; c.lineWidth = 1.5; c.beginPath(); c.rect(b.x - 4.5, b.z - 4.5, 9, 9); c.fill(); c.stroke(); }
+    for (const b of g.buses) if (Math.abs(b.x - T.x) < lim && Math.abs(b.z - T.z) < lim) { c.save(); c.translate(b.x, b.z); c.rotate(b.a); c.fillStyle = '#3d8bff'; c.strokeStyle = '#fff'; c.lineWidth = 1; c.fillRect(-7, -2.6, 14, 5.2); c.strokeRect(-7, -2.6, 14, 5.2); c.restore(); }
     for (const r of g.robots) {
       const x = T.x + Math.max(-lim, Math.min(lim, r.x - T.x)), z = T.z + Math.max(-lim, Math.min(lim, r.z - T.z));
       c.fillStyle = { normal: '#ffffff', fast: '#ffc42e', armor: '#ff4d4d' }[r.kind]; c.strokeStyle = '#1a2036'; c.lineWidth = 1.6;

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { type Fx, SKIN } from '../fx';
 import type { BonusKind, Game, RobotKind } from '../sim/game';
 import { box, cyl, merge, part, Pool, slab } from './parts';
@@ -41,6 +42,31 @@ function icon(kind: BonusKind) {
   const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 
+/** Электробус: синий кузов, тёмные стёкла, батареи на крыше, оранжевое табло. */
+function busGeo() {
+  const blue = '#1668d8', dark = '#1a2530', g = [box(12, 1.05, 2.55, blue, 0, 0.95, 0), box(11.9, 1.25, 2.5, dark, 0, 2, 0), box(12, 0.4, 2.55, blue, 0, 2.8, 0),
+    box(4.6, 0.36, 2, '#e9eef4', -2.6, 3.18, 0), box(2.6, 0.3, 1.9, '#d5dde6', 2.6, 3.15, 0), box(0.5, 0.5, 1.5, '#39424d', 0.35, 3.25, 0), box(12.02, 0.1, 2.57, '#ffffff', 0, 1.42, 0)];
+  for (const z of [1.26, -1.26]) for (const x of [-5.6, -3.4, -1.3, 0.8, 2.9]) g.push(box(0.12, 1.25, 0.06, blue, x, 2, z));
+  for (const x of [4.9, 0.1, -4.4]) g.push(box(1.25, 2.1, 0.05, '#2a3947', x, 1.65, 1.29), box(0.05, 2.1, 0.07, '#e9eef4', x, 1.65, 1.3)); // двери справа
+  for (const x of [3.5, -3.1]) g.push(cyl(0.48, 0.48, 2.6, 10, '#15181c', x, 0.48, 0, [Math.PI / 2, 0, 0]), cyl(0.26, 0.26, 2.64, 8, '#b9c0c8', x, 0.48, 0, [Math.PI / 2, 0, 0]));
+  g.push(box(0.06, 1.5, 2.3, '#22313d', 6, 1.95, 0), box(0.06, 0.9, 2, '#22313d', -6, 2.1, 0));
+  for (const z of [0.95, -0.95]) g.push(box(0.08, 0.2, 0.42, '#fff6d2', 6, 0.85, z), box(0.08, 0.36, 0.2, '#d6291f', -6, 0.95, z), box(0.5, 0.36, 0.1, dark, 6.15, 2.2, z * 1.42));
+  return merge(g);
+}
+function busBoard(route: string) {
+  const cv = document.createElement('canvas'), c = cv.getContext('2d')!; cv.width = 256; cv.height = 128;
+  c.fillStyle = '#0c0f13'; c.fillRect(0, 0, 256, 64); c.fillStyle = '#ffae1a'; c.font = '700 54px "Arial Narrow", Arial, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(route, 128, 35);
+  c.fillStyle = '#1668d8'; c.fillRect(0, 64, 256, 64); c.fillStyle = '#fff'; c.font = '700 38px "Arial Narrow", Arial, sans-serif'; c.fillText('электробус', 128, 97);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  const plane = (w: number, h: number, ry: number, x: number, y: number, z: number, low: boolean) => {
+    const g = new THREE.PlaneGeometry(w, h), uv = g.getAttribute('uv'); for (let i = 0; i < 4; i++) uv.setY(i, uv.getY(i) / 2 + (low ? 0 : 0.5));
+    return g.rotateY(ry).translate(x, y, z);
+  };
+  const H = Math.PI / 2, geo = mergeGeometries([plane(2, 0.5, H, 6.05, 2.78, 0, false), plane(1.4, 0.4, -H, -6.05, 2.8, 0, false), plane(1.5, 0.38, 0, 2.6, 2.8, 1.31, false), plane(1.5, 0.38, Math.PI, 2.6, 2.8, -1.31, false),
+    plane(3, 0.6, 0, -1.9, 0.95, 1.31, true), plane(3, 0.6, Math.PI, 0.3, 0.95, -1.31, true)])!;
+  return new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: t }));
+}
+
 /** Всё, что движется: танк, роботы, снаряды, бонусы, частицы. */
 export class Actors {
   readonly group = new THREE.Group();
@@ -53,6 +79,7 @@ export class Actors {
   private light = new THREE.PointLight('#ffb84d', 0, 34, 1.6);
   private flash: THREE.Mesh;
   private trail: { x: number; z: number; a: number }[] = [];
+  private buses: THREE.Group[] = []; private busGeo = busGeo(); private busMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
   private t = 0; private tilt = 0; private lastV = 0;
 
   constructor() {
@@ -106,6 +133,15 @@ export class Actors {
     const free = g.world.raycast(T.x, T.z, T.turret, 60); this.aim.visible = free > 6;
     this.aim.position.set(T.x + Math.cos(T.turret) * 5, 0.06, T.z + Math.sin(T.turret) * 5); this.aim.rotation.y = -T.turret; this.aim.scale.set(Math.max(0.1, free - 5), 1, 1);
 
+    for (const b of g.buses) {
+      let m = this.buses[b.id];
+      if (!m) { // состав автобусов одинаков в каждой игре, модель делается один раз
+        m = new THREE.Group(); const body = new THREE.Mesh(this.busGeo, this.busMat); body.castShadow = body.receiveShadow = true;
+        m.add(body, busBoard(b.route)); this.group.add(m); this.buses[b.id] = m;
+      }
+      m.position.set(b.x, b.v > 0.3 ? Math.sin(t * 9 + b.id) * 0.012 : 0, b.z); m.rotation.y = -b.a;
+      m.visible = (b.x - T.x) ** 2 + (b.z - T.z) ** 2 < 300 ** 2;
+    }
     for (const p of Object.values(this.robots)) p.begin();
     this.beams.begin();
     for (const r of g.robots) {

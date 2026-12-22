@@ -2,6 +2,7 @@
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { AREA } from './area.mjs';
 
+const local = JSON.parse(await readFile('data/local.json', 'utf8')); // поправки, которых нет в OSM
 const raw = JSON.parse(await readFile('data/osm-raw.json', 'utf8'));
 const lat0 = (AREA.south + AREA.north) / 2, lon0 = (AREA.west + AREA.east) / 2;
 const KZ = 111320, KX = 111320 * Math.cos((lat0 * Math.PI) / 180);
@@ -93,8 +94,9 @@ const FOOT = { footway: 2.2, path: 1.6, pedestrian: 5, cycleway: 2.4 };
 const LOW = { garage: 1, garages: 1, shed: 1, kiosk: 1, roof: 1, service: 1, transformer_tower: 2, kindergarten: 2, school: 4, retail: 2, commercial: 3, industrial: 2, warehouse: 2, supermarket: 2, hospital: 5, church: 3, chapel: 2, house: 2 };
 
 const map = { meta: { source: raw.source, date: raw.date, lat0, lon0 }, size: [maxX, maxZ],
-  buildings: [], roads: [], paths: [], areas: [], water: [], streams: [], fences: [], trees: [], benches: [], gates: [], signs: [] };
+  buildings: [], roads: [], paths: [], areas: [], water: [], streams: [], fences: [], trees: [], benches: [], gates: [], signs: [], cars: [], stops: [], bus: [] };
 let noLevels = 0;
+const doors = []; // подъезды из данных: x, z, номер
 
 // вид точки -> [подпись без названия, цветовая группа, слово перед названием]
 const SHOP = {
@@ -136,6 +138,7 @@ for (const el of raw.elements) {
   if (el.type === 'node') {
     const x = r1(X(el.lon)), z = r1(Z(el.lat));
     if (!inside(x, z)) continue;
+    if (t.entrance === 'staircase' || t.entrance === 'main') doors.push([x, z, t.ref ?? '']);
     if (t.natural === 'tree') map.trees.push(x, z);
     else if (t.amenity === 'bench') map.benches.push(x, z);
     else if (t.barrier) map.gates.push(x, z);
@@ -149,6 +152,7 @@ for (const el of raw.elements) {
       if (!inside(cx, cz, MARGIN)) continue;
       if (area(p) < 0) p = reverse(p); // стены рассчитаны на один обход, у дворов-колодцев — обратный
       const b = { p };
+      if (['apartments', 'residential', 'yes', 'house'].includes(t.building)) b.home = 1;
       const lv = parseFloat(t['building:levels']);
       if (lv > 0) b.l = lv;
       else { // нет этажности: 9 этажей по заданию; гаражам, будкам и прочей мелочи — по типу и площади
@@ -202,6 +206,115 @@ for (const el of raw.elements) {
 }
 const order = { park: 0, wood: 1, grass: 2, pitch: 4, parking: 3 };
 map.areas.sort((a, b) => order[a.k] - order[b.k] || Math.abs(area(b.p)) - Math.abs(area(a.p)));
+
+// ---------- поправки, подъезды, автобусы ----------
+const near2 = (px, pz, ax, az, bx, bz) => {
+  const dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / (dx * dx + dz * dz || 1)));
+  return { d: Math.hypot(ax + dx * t - px, az + dz * t - pz), x: ax + dx * t, z: az + dz * t };
+};
+const nearLine = (p, x, z, closed) => {
+  let best = { d: Infinity };
+  for (let i = 0; i + (closed ? 0 : 3) < p.length; i += 2) {
+    const j = (i + 2) % p.length, q = near2(x, z, p[i], p[i + 1], p[j], p[j + 1]);
+    if (q.d < best.d) { const L = Math.hypot(p[j] - p[i], p[j + 1] - p[i + 1]) || 1; best = { ...q, ux: (p[j] - p[i]) / L, uz: (p[j + 1] - p[i + 1]) / L }; }
+  }
+  return best;
+};
+/** Убирает точки, которые почти лежат на прямой между соседями: длинной вывеске нужна цельная стена. */
+const straighten = (p, eps) => {
+  for (let i = 0; i < p.length && p.length > 8; ) {
+    const n = p.length, a = (i + n - 2) % n, c = (i + 2) % n;
+    if (near2(p[i], p[i + 1], p[a], p[a + 1], p[c], p[c + 1]).d < eps) p = [...p.slice(0, i), ...p.slice(i + 2)]; else i += 2;
+  }
+  return p;
+};
+for (const f of local.signs) {
+  const g = map.signs.find((q) => q.t === f.find && Math.hypot(q.x - f.near[0], q.z - f.near[1]) < 15);
+  if (g) Object.assign(g, { t: f.t, c: f.c, brand: f.brand }); else console.warn('Поправка не нашла вывеску', f.find);
+}
+// магазинная пристройка в OSM слита с жилым корпусом в один контур: отделяем её и делаем низкой
+for (const f of local.split) {
+  const k = map.buildings.findIndex((b) => b.s === f.s && b.n === f.n), b = map.buildings[k];
+  const at = ([x, z]) => { for (let i = 0; i < (b?.p.length ?? 0); i += 2) if (Math.hypot(b.p[i] - x, b.p[i + 1] - z) < 0.3) return i; return -1; };
+  const [i, j] = f.cut.map(at).sort((u, v) => u - v);
+  if (!b || i < 0) { console.warn('Поправка не нашла дом', f.s, f.n); continue; }
+  const one = b.p.slice(i, j + 2), two = [...b.p.slice(j), ...b.p.slice(0, i + 2)];
+  const long = (p) => { let m = 0; for (let a = 0; a < p.length; a += 2) for (let c = 0; c < a; c += 2) m = Math.max(m, Math.hypot(p[a] - p[c], p[a + 1] - p[c + 1])); return m; };
+  const [tall, low] = long(one) > long(two) ? [one, two] : [two, one];
+  map.buildings.splice(k, 1, { ...b, p: tall }, { p: straighten(low, 0.3), l: 1.5, s: b.s, n: b.n, shop: 1 });
+}
+// подъезды: где есть в OSM — оттуда, остальным домам расставляем со стороны двора, дальше от улиц
+const streets = map.roads.filter((r) => r.n);
+let given = 0, guessed = 0;
+for (const b of map.buildings) {
+  if (!b.home || b.l < 5 || b.i) { delete b.home; continue; }
+  delete b.home;
+  const e = [], n = b.p.length, want = local.entrances.find((q) => q.s === b.s && q.n === b.n);
+  if (!want) for (const [x, z, ref] of doors) { const q = nearLine(b.p, x, z, true); if (q.d < 0.6) e.push([r1(q.x), r1(q.z), r1(q.uz), r1(-q.ux), parseInt(ref) || 0]); }
+  if (e.length) given++;
+  else {
+    const sides = [];
+    for (let i = 0; i < n; i += 2) { const j = (i + 2) % n, dx = b.p[j] - b.p[i], dz = b.p[j + 1] - b.p[i + 1], L = Math.hypot(dx, dz); if (L > 7) sides.push({ x: b.p[i], z: b.p[i + 1], ux: dx / L, uz: dz / L, L }); }
+    if (!sides.length) continue;
+    const top = sides.reduce((a, c) => (c.L > a.L ? c : a));
+    const pick = (nx, nz) => sides.filter((q) => q.uz * nx - q.ux * nz > 0.85);
+    const far = (l) => l.reduce((a, q) => a + q.L * Math.min(90, ...streets.map((r) => nearLine(r.p, q.x + (q.ux * q.L) / 2 + q.uz * 4, q.z + (q.uz * q.L) / 2 - q.ux * 4).d)), 0) / (l.reduce((a, q) => a + q.L, 0) || 1);
+    const front = pick(top.uz, -top.ux), back = pick(-top.uz, top.ux);
+    const line = want ? pick(...want.side) : back.length && back.reduce((a, q) => a + q.L, 0) > top.L * 0.5 && far(back) > far(front) ? back : front;
+    const total = line.reduce((a, q) => a + q.L, 0), count = want?.count ?? Math.max(1, Math.round(total / (b.l > 12 ? 30 : 22)));
+    for (let k = 0; k < count; k++) {
+      let t = ((k + 0.5) * total) / count, q = line[0];
+      for (q of line) { if (t <= q.L) break; t -= q.L; }
+      t = Math.max(2.5, Math.min(q.L - 2.5, t));
+      e.push([r1(q.x + q.ux * t), r1(q.z + q.uz * t), Math.round(q.uz * 100) / 100, Math.round(-q.ux * 100) / 100, k + 1]);
+    }
+    guessed++;
+  }
+  b.e = e.flat();
+}
+// припаркованные машины: x, z, угол; под ними полоска стоянки
+for (const c of local.cars) {
+  const [ax, az] = c.from, [bx, bz] = c.to, L = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / L, uz = (bz - az) / L, step = c.across ? 2.75 : 5.9, a = Math.atan2(uz, ux) + (c.across ? Math.PI / 2 : 0);
+  for (let t = step / 2, k = 0; t < L; t += step, k++) if ((k * 7 + Math.round(ax)) % 6) map.cars.push(r1(ax + ux * t), r1(az + uz * t), Math.round((a + (k % 3 ? 0 : Math.PI)) * 100) / 100);
+  const w = c.across ? 2.5 : 1.3;
+  map.areas.push({ k: 'parking', p: [ax - uz * w, az + ux * w, bx - uz * w, bz + ux * w, bx + uz * w, bz - ux * w, ax + uz * w, az - ux * w].map(r1) });
+}
+// кольцо электробуса: по сторонам улицы согласно одностороннему движению, правая полоса
+{
+  const g = new Map(), key = (x, z) => x + ',' + z, link = (a, b) => { const l = g.get(key(...a)) ?? []; l.push(b); g.set(key(...a), l); };
+  for (const el of raw.elements) if (el.type === 'way' && el.tags?.highway && el.tags.name === local.bus.street) {
+    const p = flat(el.geometry);
+    for (let i = 0; i + 3 < p.length; i += 2) { const a = [p[i], p[i + 1]], b = [p[i + 2], p[i + 3]]; link(a, b); if (el.tags.oneway !== 'yes') link(b, a); }
+  }
+  const pts = [...new Set([...g].flatMap(([k, l]) => [k, ...l.map((q) => key(...q))]))].map((k) => k.split(',').map(Number));
+  const route = (from, to) => { // кратчайший путь
+    const D = new Map([[key(...from), 0]]), P = new Map(), open = new Set([key(...from)]);
+    while (open.size) {
+      const k = [...open].reduce((a, b) => (D.get(b) < D.get(a) ? b : a)); open.delete(k);
+      const [x, z] = k.split(',').map(Number);
+      for (const q of g.get(k) ?? []) { const d = D.get(k) + Math.hypot(q[0] - x, q[1] - z), n = key(...q); if (d < (D.get(n) ?? Infinity)) { D.set(n, d); P.set(n, k); open.add(n); } }
+    }
+    const out = []; for (let k = key(...to); k; k = P.get(k)) out.unshift(k.split(',').map(Number));
+    return out.length > 1 ? out : null;
+  };
+  const north = pts.reduce((a, b) => (b[1] < a[1] ? b : a)), south = pts.filter((q) => q[1] > 480);
+  let up = null, down = null;
+  for (const q of south) { const a = route(q, north), b = route(north, q); if (a && (!up || a[0][1] > up[0][1])) up = a; if (b && (!down || b.at(-1)[1] > down.at(-1)[1])) down = b; }
+  if (!up || !down) throw new Error('Не сложился маршрут автобуса');
+  const right = (l, d) => l.map(([x, z], i) => { const a = l[Math.max(0, i - 1)], b = l[Math.min(l.length - 1, i + 1)], L = Math.hypot(b[0] - a[0], b[1] - a[1]); return [x - ((b[1] - a[1]) / L) * d, z + ((b[0] - a[0]) / L) * d]; });
+  let loop = [...right(up, 2.2), ...right(down, 2.2)];
+  for (let n = 0; n < 2; n++) loop = loop.flatMap((a, i) => { const b = loop[(i + 1) % loop.length]; return [[a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25], [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]]; }); // сглаживаем углы
+  map.bus = loop.flat().map(r1);
+  map.routes = local.bus.routes;
+  for (const s of local.bus.stops) {
+    const q = nearLine(map.bus, ...s.at, true), d = q.d || 1;
+    if (q.d > 14) { console.warn('Остановка далеко от маршрута', s.name); continue; }
+    const nx = (q.x - s.at[0]) / d, nz = (q.z - s.at[1]) / d, k = 5.6; // павильон на тротуаре, лицом к дороге
+    map.stops.push({ x: r1(q.x - nx * Math.max(k, d)), z: r1(q.z - nz * Math.max(k, d)), nx: Math.round(nx * 100) / 100, nz: Math.round(nz * 100) / 100, t: s.name, r: s.routes });
+  }
+  console.log(`Кольцо автобуса ${map.bus.length / 2} точек, остановок ${map.stops.length}; подъезды: из OSM у ${given} домов, расставлены у ${guessed}; машин ${map.cars.length / 3}`);
+}
+map.areas.sort((a, b) => order[a.k] - order[b.k]);
 
 await mkdir('src/data', { recursive: true });
 const json = JSON.stringify(map);

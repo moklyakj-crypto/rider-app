@@ -1,7 +1,7 @@
 import { inPoly } from './sim/geom';
 import type { World } from './sim/world';
 
-export interface Sign { x: number; z: number; a: number; w: number; d: number; text: string; color: string; font: string; nx: number; nz: number; row: number }
+export interface Sign { x: number; z: number; a: number; w: number; d: number; text: string; color: string; font: string; nx: number; nz: number; row: number; brand?: string }
 
 const COLORS: Record<string, string> = {
   food: '#2c8a4b', cafe: '#cf5a16', drink: '#8c2438', med: '#16806f', beauty: '#b23a7d', wear: '#6a4aa8', tech: '#1f63b5', home: '#8a5a1c', post: '#4b3fb0', misc: '#4a5568', mall: '#1f7a45',
@@ -76,7 +76,7 @@ export function placeSigns(world: World, size: number, rows = 1) {
   };
 
   // сначала торговые центры, потом названия, потом безымянные «Продукты» и «Цветы»
-  const order = [...signs].sort((a, b) => (b.own ?? 0) - (a.own ?? 0) || (a.g ?? 0) - (b.g ?? 0));
+  const order = [...signs].sort((a, b) => (b.own ?? 0) - (a.own ?? 0) || (b.brand ? 1 : 0) - (a.brand ? 1 : 0) || (a.g ?? 0) - (b.g ?? 0));
   for (const s of order) {
     let host = -1, near = 30;
     for (let k = 0; k < buildings.length; k++) {
@@ -86,14 +86,14 @@ export function placeSigns(world: World, size: number, rows = 1) {
       const q = dist(k, s.x, s.z);
       if (q < near) { near = q; host = k; }
     }
-    const w = (ruler.measureText(s.t).width / 100) * size + 1.3, color = COLORS[s.c] ?? COLORS.misc;
+    const w = s.brand ? size * 9.6 : (ruler.measureText(s.t).width / 100) * size + 1.3, color = COLORS[s.c] ?? COLORS.misc;
     if (host >= 0 && s.own && s.c === 'mall') titles.set(host, s.t);
     if (host >= 0 && put.some((o) => o.b === host && o.t === s.t && Math.hypot(o.x - s.x, o.z - s.z) < 40)) continue;
     let best = Infinity, at: { e: Edge; t: number; row: number } | null = null;
     if (host >= 0) for (const e of edgesOf(host)) {
       if (e.L < w) continue;
       const want = (s.x - e.ax) * e.ux + (s.z - e.az) * e.uz;
-      for (let row = 0; row < Math.min(rows, Math.max(1, buildings[host].l)); row++) for (let t = w / 2; t <= e.L - w / 2; t += 0.5) {
+      for (let row = 0; row < Math.min(rows, Math.max(1, Math.floor(buildings[host].l))); row++) for (let t = w / 2; t <= e.L - w / 2; t += 0.5) {
         const x = e.ax + e.ux * t, z = e.az + e.uz * t, cost = Math.hypot(x - s.x, z - s.z) + Math.abs(t - want) * 0.3 + row * 14;
         if (cost >= best || e.taken.some(([a, b, r]) => r === row && t + w / 2 + 0.4 > a && t - w / 2 - 0.4 < b)) continue;
         // снаружи должно быть свободно, а не стена соседнего корпуса
@@ -106,7 +106,7 @@ export function placeSigns(world: World, size: number, rows = 1) {
       e.taken.push([t - w / 2, t + w / 2, row]);
       let a = Math.atan2(e.uz, e.ux);
       if (a > Math.PI / 2 - 0.01) a -= Math.PI; else if (a <= -Math.PI / 2 - 0.01) a += Math.PI;
-      const sign = { x: e.ax + e.ux * t + e.uz * (d / 2), z: e.az + e.uz * t - e.ux * (d / 2), a, w, d, text: s.t, color, font, nx: e.uz, nz: -e.ux, row };
+      const sign = { x: e.ax + e.ux * t + e.uz * (d / 2), z: e.az + e.uz * t - e.ux * (d / 2), a, w, d, text: s.t, color, font, nx: e.uz, nz: -e.ux, row, brand: s.brand };
       const l = onHouse.get(host);
       if (l) l.push(sign); else onHouse.set(host, [sign]);
       put.push({ b: host, t: s.t, x: s.x, z: s.z });

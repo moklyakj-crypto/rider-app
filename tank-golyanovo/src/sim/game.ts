@@ -1,5 +1,6 @@
 import { clamp, nearSeg, rng, TAU, turnTo, wrap } from './geom';
 import { C, type Prop, World } from './world';
+import { type Bus, BUS, BusLine, inBus, pushOut, rayBus } from './bus';
 import { findPath, sightClear } from './nav';
 
 export type RobotKind = 'normal' | 'fast' | 'armor';
@@ -28,13 +29,14 @@ export interface Bonus { id: number; kind: BonusKind; x: number; z: number; left
 export type GameEvent =
   | { t: 'shoot'; x: number; z: number; a: number }
   | { t: 'explode'; x: number; z: number; big: boolean }
-  | { t: 'kill'; x: number; z: number; a: number; kind: RobotKind; points: number; mult: number }
+  | { t: 'kill'; x: number; z: number; a: number; kind: RobotKind; points: number; mult: number; crush: boolean }
   | { t: 'dent'; x: number; z: number; a: number }
   | { t: 'break'; p: Prop; a: number }
   | { t: 'bonus'; kind: BonusKind; x: number; z: number }
   | { t: 'wave'; n: number }
   | { t: 'streak'; mult: number }
   | { t: 'lost' }
+  | { t: 'horn'; x: number; z: number }
   | { t: 'bump'; v: number }
   | { t: 'end' };
 
@@ -53,12 +55,13 @@ export interface Input {
 export class Game {
   time = ROUND; clock = 0; score = 0; streak = 0; bestMult = 1; kills = 0; shots = 0; wave = 0; over = false;
   tank = { x: 0, z: 0, a: 0, turret: 0, v: 0, reload: 0, rapid: 0, boost: 0, recoil: 0 };
-  robots: Robot[] = []; shells: Shell[] = []; bonuses: Bonus[] = [];
+  robots: Robot[] = []; shells: Shell[] = []; bonuses: Bonus[] = []; buses: Bus[] = [];
   events: GameEvent[] = [];
   private rnd: () => number;
   private ids = 1; private spawnT = 0; private bonusT = 18;
   private trigger = 0;
   private out = [0, 0];
+  private line: BusLine;
 
   constructor(readonly world: World, seed = Date.now(), start?: { x: number; z: number; a: number }) {
     this.rnd = rng(seed);
@@ -67,6 +70,8 @@ export class Game {
     Object.assign(this.tank, s, { turret: s.a });
     // расчистить место старта
     world.propsNear(s.x, s.z, 7, (p) => world.breakProp(p));
+    this.line = new BusLine(world);
+    this.placeBuses();
     for (let i = 0; i < WAVES[0]; i++) this.spawn(i < 5 ? 24 : 40, i < 5 ? 55 : 130);
   }
 
@@ -92,7 +97,9 @@ export class Game {
     const w = Math.min(WAVES.length - 1, Math.floor(this.clock / 30));
     if (w > this.wave) { this.wave = w; this.events.push({ t: 'wave', n: w + 1 }); }
 
+    this.moveBuses(dt);
     this.moveTank(dt, input);
+    this.crush();
     this.moveShells(dt);
     for (const r of this.robots) this.moveRobot(r, dt);
     this.updateBonuses(dt);
@@ -108,7 +115,77 @@ export class Game {
     if (this.time <= 0) { this.time = 0; this.over = true; this.events.push({ t: 'end' }); }
   }
 
+  // ---------- электробусы ----------
+  private placeBuses() {
+    const L = this.line.length, routes = this.world.map.routes ?? [], n = L ? Math.round(L / 290) : 0;
+    let shift = this.rnd() * 290;
+    const make = () => Array.from({ length: n }, (_, i) => {
+      const b: Bus = { id: i, route: routes[i % routes.length], s: (shift + (i * L) / n) % L, v: BUS.cruise, x: 0, z: 0, a: 0, wait: 0, next: 0, horn: 0 };
+      this.line.pose(b); b.next = this.nextStop(b.s);
+      return b;
+    });
+    // у места старта в первую секунду автобуса нет, но один уже подъезжает
+    for (let k = 0; k < 12; k++, shift += 25) {
+      this.buses = make();
+      const near = Math.min(...this.buses.map((b) => Math.hypot(b.x - this.tank.x, b.z - this.tank.z)));
+      if (near > 35 && near < 90) break;
+    }
+  }
+  private nextStop(s: number) {
+    let best = Infinity, res = -1;
+    for (const q of this.line.stops) { const d = this.line.ahead(s + 1, q); if (d < best) { best = d; res = q; } }
+    return res;
+  }
+  private moveBuses(dt: number) {
+    const t = this.tank, near = [1.5, -1.5].map((s) => [t.x + Math.cos(t.a) * s, t.z + Math.sin(t.a) * s]);
+    for (const b of this.buses) {
+      let room = Infinity, tank = false;
+      for (const [x, z] of near) {
+        const [u, v] = inBus(b, x, z);
+        if (u > BUS.half - 1 && u < 40 && Math.abs(v) < BUS.wide + 2.1) { const d = u - BUS.half - 3; if (d < room) { room = d; tank = true; } }
+      }
+      for (const o of this.buses) if (o !== b) { const d = this.line.ahead(b.s, o.s) - BUS.half * 2 - 3; if (d < 40 && d < room) { room = d; tank = false; } }
+      const stop = b.next < 0 ? Infinity : this.line.ahead(b.s, b.next);
+      if (b.wait > 0) { b.wait -= dt; b.v = 0; if (b.wait <= 0) b.next = this.nextStop(b.s + 2); }
+      else {
+        if (stop < 0.6 || stop > this.line.length - 3) { b.wait = 4; b.v = 0; continue; }
+        const safe = Math.min(BUS.cruise, Math.sqrt(2 * 3.5 * Math.max(0, Math.min(room, stop))) + (stop < room ? 0.4 : 0));
+        b.v += clamp(safe - b.v, -9 * dt, 1.8 * dt);
+        if (room <= 0) b.v = 0;
+      }
+      b.horn = Math.max(0, b.horn - dt);
+      if (tank && b.v < 0.3 && b.wait <= 0 && b.horn <= 0) { b.horn = 5; this.events.push({ t: 'horn', x: b.x, z: b.z }); }
+      b.s = (b.s + b.v * dt) % this.line.length;
+      this.line.pose(b);
+    }
+  }
+
   // ---------- танк ----------
+  /** Едущий танк давит роботов под гусеницами, броня не спасает. */
+  private crush() {
+    const t = this.tank, c = Math.cos(t.a), s = Math.sin(t.a);
+    if (Math.abs(t.v) < 1.5) return;
+    const before = this.mult;
+    for (const r of this.robots) {
+      const dx = r.x - t.x, dz = r.z - t.z;
+      if (Math.abs(dx * c + dz * s) > 3.7 || Math.abs(dz * c - dx * s) > 2.3) continue;
+      r.hp = 0; this.streak++; t.v *= 0.93;
+      this.scrap(r, t.v > 0 ? t.a : t.a + Math.PI, true);
+    }
+    this.settle(before);
+  }
+  private scrap(r: Robot, a: number, crush: boolean) {
+    const points = KINDS[r.kind].points * this.mult;
+    this.score += points; this.kills++;
+    this.events.push({ t: 'kill', x: r.x, z: r.z, a, kind: r.kind, points, mult: this.mult, crush });
+    if (this.rnd() < 0.13 && this.bonuses.length < 4) this.dropBonus(r.x, r.z);
+  }
+  private settle(before: number) {
+    this.robots = this.robots.filter((r) => r.hp > 0);
+    this.bestMult = Math.max(this.bestMult, this.mult);
+    if (this.mult > before) this.events.push({ t: 'streak', mult: this.mult });
+  }
+
   private moveTank(dt: number, inp: Input) {
     const t = this.tank, W = this.world;
     t.rapid = Math.max(0, t.rapid - dt); t.boost = Math.max(0, t.boost - dt);
@@ -132,6 +209,10 @@ export class Game {
     for (const s of [1.5, -1.5]) {
       const ox = Math.cos(t.a) * s, oz = Math.sin(t.a) * s;
       if (W.resolve(nx + ox, nz + oz, 1.75, this.out)) { nx = this.out[0] - ox; nz = this.out[1] - oz; hit = true; }
+      for (const b of this.buses) if (pushOut(b, nx + ox, nz + oz, 1.75, this.out)) {
+        nx = this.out[0] - ox; nz = this.out[1] - oz; hit = true;
+        if (W.resolve(nx + ox, nz + oz, 1.75, this.out)) { nx = this.out[0] - ox; nz = this.out[1] - oz; }
+      }
     }
     if (W.forbidden(nx, nz)) {
       if (!W.forbidden(nx, t.z)) nz = t.z; else if (!W.forbidden(t.x, nz)) nx = t.x; else { nx = t.x; nz = t.z; }
@@ -145,7 +226,7 @@ export class Game {
     t.x = nx; t.z = nz;
     for (const s of [1.7, -1.7]) W.propsNear(t.x + Math.cos(t.a) * s, t.z + Math.sin(t.a) * s, 1.6, (p) => {
       this.smash(p, t.v >= 0 ? t.a : t.a + Math.PI);
-      t.v *= p.kind === 'tree' ? 0.75 : 0.9;
+      t.v *= p.kind === 'tree' ? 0.75 : p.kind === 'car' ? 0.6 : 0.9;
     });
 
     let aim = inp.aim;
@@ -188,14 +269,16 @@ export class Game {
     const tmp = [0, 0, 0];
     this.shells = this.shells.filter((s) => {
       const L = Math.min(SHELL_SPEED * dt, s.left), dx = Math.cos(s.a), dz = Math.sin(s.a);
-      let d = this.world.raycast(s.x, s.z, s.a, L), boom = d < L;
+      let d = this.world.raycast(s.x, s.z, s.a, L);
+      for (const b of this.buses) d = Math.min(d, rayBus(b, s.x, s.z, dx, dz, L));
+      let boom = d < L;
       for (const r of this.robots) {
         const q = nearSeg(r.x, r.z, s.x, s.z, s.x + dx * d, s.z + dz * d, tmp);
         if (q < 1.25 ** 2) { d *= tmp[2]; boom = true; }
       }
       this.world.propsNear(s.x + (dx * d) / 2, s.z + (dz * d) / 2, d / 2 + 1, (p) => {
-        if (p.kind !== 'tree' && p.kind !== 'lamp') return; // низкие заборы и скамейки снаряд перелетает
-        if (nearSeg(p.x, p.z, s.x, s.z, s.x + dx * d, s.z + dz * d, tmp) < 0.3) { d *= tmp[2]; boom = true; }
+        if (p.kind === 'fence' || p.kind === 'bench') return; // низкие заборы и скамейки снаряд перелетает
+        if (nearSeg(p.x, p.z, s.x, s.z, s.x + dx * d, s.z + dz * d, tmp) < (p.kind === 'car' || p.kind === 'stop' ? 1.2 : 0.3)) { d *= tmp[2]; boom = true; }
       });
       s.x += dx * d; s.z += dz * d; s.left -= d;
       if (boom || s.left <= 0.01) { this.explode(s.x, s.z, s.a); return false; }
@@ -213,15 +296,10 @@ export class Game {
       this.streak++;
       const away = r.x === x && r.z === z ? a : Math.atan2(r.z - z, r.x - x);
       if (r.hp > 0) { this.events.push({ t: 'dent', x: r.x, z: r.z, a: away }); r.flee = 3; r.think = 0; continue; }
-      const points = KINDS[r.kind].points * this.mult;
-      this.score += points; this.kills++;
-      this.events.push({ t: 'kill', x: r.x, z: r.z, a: away, kind: r.kind, points, mult: this.mult });
-      if (this.rnd() < 0.13 && this.bonuses.length < 4) this.dropBonus(r.x, r.z);
+      this.scrap(r, away, false);
     }
-    this.robots = this.robots.filter((r) => r.hp > 0);
     if (!any) { if (this.streak >= 3) this.events.push({ t: 'lost' }); this.streak = 0; }
-    this.bestMult = Math.max(this.bestMult, this.mult);
-    if (this.mult > before) this.events.push({ t: 'streak', mult: this.mult });
+    this.settle(before);
   }
 
   // ---------- бонусы ----------
@@ -288,10 +366,12 @@ export class Game {
       const ex = nx - o.x, ez = nz - o.z, d2 = ex * ex + ez * ez;
       if (d2 < 3.2 && d2 > 1e-4) { const d = Math.sqrt(d2), k = ((1.8 - d) / d) * 0.25; nx += ex * k; nz += ez * k; }
     }
-    for (const s of [1.6, -1.6]) {
+    // стоящий танк робот объезжает, от едущего должен успеть убежать
+    if (Math.abs(T.v) < 1.5) for (const s of [1.6, -1.6]) {
       const ex = nx - (T.x + Math.cos(T.a) * s), ez = nz - (T.z + Math.sin(T.a) * s), d = Math.hypot(ex, ez) || 1;
       if (d < 2.7) { nx += (ex / d) * (2.7 - d); nz += (ez / d) * (2.7 - d); }
     }
+    for (const b of this.buses) if (pushOut(b, nx, nz, 1, this.out)) { nx = this.out[0]; nz = this.out[1]; }
     if (W.resolve(nx, nz, 0.8, this.out)) { nx = this.out[0]; nz = this.out[1]; }
     if (!W.walkable(nx, nz) && W.walkable(r.x, r.z)) {
       if (W.walkable(nx, r.z)) nz = r.z; else if (W.walkable(r.x, nz)) nx = r.x; else { nx = r.x; nz = r.z; r.v *= 0.5; }
