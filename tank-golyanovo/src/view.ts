@@ -13,7 +13,7 @@ const mixHex = (hex: string, k: number) => {
   return `rgb(${[n >> 16, (n >> 8) & 255, n & 255].map((v) => Math.round(Math.min(255, v * k))).join(',')})`;
 };
 
-interface House { b: Building; path: Path2D; cx: number; cz: number; rad: number; h: number; walls: string[]; roof: string; huts: [number, number][]; big: boolean; nx: number; nz: number }
+interface House { b: Building; path: Path2D; cx: number; cz: number; rad: number; h: number; walls: string[]; roof: string; huts: [number, number][]; big: boolean; nums: [number, number][] }
 
 export class View {
   private ctx: CanvasRenderingContext2D;
@@ -64,8 +64,14 @@ export class View {
       const n = (k + 2) % p.length, dx = p[n] - p[k], dz = p[n + 1] - p[k + 1];
       if (Math.hypot(dx, dz) === best) { nx = (p[k] + p[n]) / 2 - (dz / best) * 6; nz = (p[k + 1] + p[n + 1]) / 2 + (dx / best) * 6; }
     }
-    const free = huts.filter(([x, z]) => Math.hypot(x - nx, z - nz) > 7);
-    return { b, path, cx, cz, rad, h, walls, roof: ROOFS[(i * 5) % ROOFS.length], huts: free, big: b.l >= 3, nx, nz };
+    // на длинных домах номер повторяется, чтобы его было видно с любого конца
+    const nums: [number, number][] = [[nx, nz]];
+    for (let s = 34; s < rad; s += 34) for (const q of [s, -s]) {
+      const x = nx + Math.cos(ea) * q, z = nz + Math.sin(ea) * q;
+      if ([[4, 2], [-4, 2], [4, -2], [-4, -2]].every(([u, v]) => inPoly(x + u, z + v, p))) nums.push([x, z]);
+    }
+    const free = huts.filter(([x, z]) => nums.every(([a, c]) => Math.hypot(x - a, z - c) > 7));
+    return { b, path, cx, cz, rad, h, walls, roof: ROOFS[(i * 5) % ROOFS.length], huts: free, big: b.l >= 3, nums };
   }
 
   resize() {
@@ -291,11 +297,13 @@ export class View {
         // номер дома на крыше; дома по Хабаровской — на синей табличке
         const main = h.b.s === 'Хабаровская улица', w = h.b.n.length * 1.9 + 2.4;
         ctx.font = '700 3.6px "Arial Narrow", Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        if (main) {
-          ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.roundRect(h.nx - w / 2 - 0.3, h.nz - 2.7, w + 0.6, 5.4, 1); ctx.fill();
-          ctx.fillStyle = '#123a80'; ctx.beginPath(); ctx.roundRect(h.nx - w / 2, h.nz - 2.4, w, 4.8, 0.8); ctx.fill();
+        for (const [x, z] of h.nums) {
+          if (main) {
+            ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.roundRect(x - w / 2 - 0.3, z - 2.7, w + 0.6, 5.4, 1); ctx.fill();
+            ctx.fillStyle = '#123a80'; ctx.beginPath(); ctx.roundRect(x - w / 2, z - 2.4, w, 4.8, 0.8); ctx.fill();
+          }
+          ctx.fillStyle = main ? '#fff' : 'rgba(255,255,255,.8)'; ctx.fillText(h.b.n, x, z + 0.2);
         }
-        ctx.fillStyle = main ? '#fff' : 'rgba(255,255,255,.8)'; ctx.fillText(h.b.n, h.nx, h.nz + 0.2);
       }
       ctx.globalAlpha = 1;
     }
