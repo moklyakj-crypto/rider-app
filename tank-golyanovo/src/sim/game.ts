@@ -1,0 +1,323 @@
+import { clamp, nearSeg, rng, TAU, turnTo, wrap } from './geom';
+import { C, type Prop, World } from './world';
+import { findPath, sightClear } from './nav';
+
+export type RobotKind = 'normal' | 'fast' | 'armor';
+export type BonusKind = 'rapid' | 'boost' | 'time';
+
+export const ROUND = 180;
+export const RELOAD = 1;
+export const RAPID_RELOAD = 0.35;
+const SHELL_SPEED = 85, SHELL_RANGE = 80, SPLASH = 3.2, BONUS_TIME = 10;
+/** сколько роботов держим на карте в каждую из шести 30-секундных волн */
+const WAVES = [12, 17, 22, 28, 34, 40];
+
+export const KINDS: Record<RobotKind, { points: number; hp: number; walk: number; run: number; scare: number }> = {
+  normal: { points: 10, hp: 1, walk: 2.6, run: 5, scare: 21 },
+  fast: { points: 25, hp: 1, walk: 4.6, run: 8.6, scare: 27 },
+  armor: { points: 50, hp: 3, walk: 2, run: 3.6, scare: 17 },
+};
+
+export interface Robot {
+  id: number; kind: RobotKind; x: number; z: number; a: number; v: number; hp: number;
+  path: number[]; wp: number; think: number; flee: number; fleeA: number;
+  stuck: number; px: number; pz: number; flash: number; wait: number;
+}
+export interface Shell { x: number; z: number; a: number; left: number }
+export interface Bonus { id: number; kind: BonusKind; x: number; z: number; left: number }
+export type GameEvent =
+  | { t: 'shoot'; x: number; z: number; a: number }
+  | { t: 'explode'; x: number; z: number; big: boolean }
+  | { t: 'kill'; x: number; z: number; a: number; kind: RobotKind; points: number; mult: number }
+  | { t: 'dent'; x: number; z: number; a: number }
+  | { t: 'break'; p: Prop; a: number }
+  | { t: 'bonus'; kind: BonusKind; x: number; z: number }
+  | { t: 'wave'; n: number }
+  | { t: 'streak'; mult: number }
+  | { t: 'lost' }
+  | { t: 'bump'; v: number }
+  | { t: 'end' };
+
+export interface Input {
+  /** −1…1: танковое управление с клавиатуры */
+  throttle: number; steer: number;
+  /** джойстик: ехать в эту сторону экрана */
+  driveA: number; driveM: number;
+  /** куда смотрит башня; null — оставить как есть */
+  aim: number | null;
+  /** помощь прицела для пальцев */
+  assist: boolean;
+  fire: boolean;
+}
+
+export class Game {
+  time = ROUND; clock = 0; score = 0; streak = 0; bestMult = 1; kills = 0; shots = 0; wave = 0; over = false;
+  tank = { x: 0, z: 0, a: 0, turret: 0, v: 0, reload: 0, rapid: 0, boost: 0, recoil: 0 };
+  robots: Robot[] = []; shells: Shell[] = []; bonuses: Bonus[] = [];
+  events: GameEvent[] = [];
+  private rnd: () => number;
+  private ids = 1; private spawnT = 0; private bonusT = 18;
+  private trigger = 0;
+  private out = [0, 0];
+
+  constructor(readonly world: World, seed = Date.now(), start?: { x: number; z: number; a: number }) {
+    this.rnd = rng(seed);
+    world.restoreProps();
+    const s = start ?? { x: 0, z: 0, a: 0 };
+    Object.assign(this.tank, s, { turret: s.a });
+    // расчистить место старта
+    world.propsNear(s.x, s.z, 7, (p) => world.breakProp(p));
+    for (let i = 0; i < WAVES[0]; i++) this.spawn(i < 5 ? 24 : 40, i < 5 ? 55 : 130);
+  }
+
+  get mult() { return Math.min(5, 1 + Math.floor(this.streak / 3)); }
+  get reloadTime() { return this.tank.rapid > 0 ? RAPID_RELOAD : RELOAD; }
+
+  private pickKind(): RobotKind {
+    const r = this.rnd(), w = this.wave;
+    return r < 0.12 + w * 0.02 ? 'armor' : r < 0.34 + w * 0.05 ? 'fast' : 'normal';
+  }
+  private spawn(rMin: number, rMax: number) {
+    const s = this.world.randomSpot(this.rnd, this.tank.x, this.tank.z, rMin, rMax);
+    if (!s) return;
+    const kind = this.pickKind();
+    this.robots.push({ id: this.ids++, kind, x: s[0], z: s[1], a: this.rnd() * TAU, v: 0, hp: KINDS[kind].hp,
+      path: [], wp: 0, think: this.rnd() * 0.6, flee: 0, fleeA: 0, stuck: 0, px: s[0], pz: s[1], flash: 0, wait: this.rnd() });
+  }
+
+  step(dt: number, input: Input) {
+    if (this.over) return;
+    this.clock += dt;
+    this.time -= dt;
+    const w = Math.min(WAVES.length - 1, Math.floor(this.clock / 30));
+    if (w > this.wave) { this.wave = w; this.events.push({ t: 'wave', n: w + 1 }); }
+
+    this.moveTank(dt, input);
+    this.moveShells(dt);
+    for (const r of this.robots) this.moveRobot(r, dt);
+    this.updateBonuses(dt);
+
+    this.spawnT -= dt;
+    if (this.spawnT <= 0) {
+      this.spawnT = 0.35;
+      const t = this.tank;
+      // отставшие далеко роботы переезжают ближе к танку
+      this.robots = this.robots.filter((r) => (r.x - t.x) ** 2 + (r.z - t.z) ** 2 < 210 ** 2);
+      if (this.robots.length < WAVES[this.wave]) this.spawn(50, 135);
+    }
+    if (this.time <= 0) { this.time = 0; this.over = true; this.events.push({ t: 'end' }); }
+  }
+
+  // ---------- танк ----------
+  private moveTank(dt: number, inp: Input) {
+    const t = this.tank, W = this.world;
+    t.rapid = Math.max(0, t.rapid - dt); t.boost = Math.max(0, t.boost - dt);
+    t.reload = Math.max(0, t.reload - dt); t.recoil = Math.max(0, t.recoil - dt * 4);
+    let throttle = inp.throttle, steer = inp.steer;
+    if (inp.driveM > 0.15) {
+      const d = wrap(inp.driveA - t.a), back = Math.abs(d) > 2.45 && t.v < 1;
+      steer = clamp((back ? wrap(d + Math.PI) : d) * 2.5, -1, 1);
+      throttle = back ? -inp.driveM : inp.driveM * Math.max(0, Math.cos(d));
+    } else if (throttle < 0) steer = -steer; // задним ходом руль работает как у машины
+    const k = t.boost > 0 ? 1.6 : 1;
+    const target = throttle > 0 ? throttle * 11.5 * k : throttle * 6.5 * k;
+    const rate = (Math.sign(target) !== Math.sign(t.v) && t.v ? 22 : target ? 11 : 13) * k;
+    t.v += clamp(target - t.v, -rate * dt, rate * dt);
+    const turn = steer * (1.9 - Math.min(0.5, Math.abs(t.v) * 0.04)) * dt;
+    t.a = wrap(t.a + turn);
+
+    let nx = t.x + Math.cos(t.a) * t.v * dt, nz = t.z + Math.sin(t.a) * t.v * dt;
+    // корпус — два круга, нос и корма
+    let hit = false;
+    for (const s of [1.5, -1.5]) {
+      const ox = Math.cos(t.a) * s, oz = Math.sin(t.a) * s;
+      if (W.resolve(nx + ox, nz + oz, 1.75, this.out)) { nx = this.out[0] - ox; nz = this.out[1] - oz; hit = true; }
+    }
+    if (W.forbidden(nx, nz)) {
+      if (!W.forbidden(nx, t.z)) nz = t.z; else if (!W.forbidden(t.x, nz)) nx = t.x; else { nx = t.x; nz = t.z; }
+      hit = true;
+    }
+    if (hit) {
+      const real = ((nx - t.x) * Math.cos(t.a) + (nz - t.z) * Math.sin(t.a)) / dt;
+      if (Math.abs(t.v) > 5 && Math.abs(real) < Math.abs(t.v) * 0.5) this.events.push({ t: 'bump', v: Math.abs(t.v) });
+      if (Math.abs(real) < Math.abs(t.v)) t.v = real;
+    }
+    t.x = nx; t.z = nz;
+    for (const s of [1.7, -1.7]) W.propsNear(t.x + Math.cos(t.a) * s, t.z + Math.sin(t.a) * s, 1.6, (p) => {
+      this.smash(p, t.v >= 0 ? t.a : t.a + Math.PI);
+      t.v *= p.kind === 'tree' ? 0.75 : 0.9;
+    });
+
+    let aim = inp.aim;
+    if (aim !== null && inp.assist) aim = this.assist(aim);
+    if (aim !== null) t.turret = wrap(turnTo(t.turret, aim, 5.5 * dt));
+    else t.turret = wrap(t.turret + turn);
+    // выстрел ждёт, пока башня довернётся на цель, но не дольше 0,6 с
+    this.trigger = inp.fire ? 0.6 : Math.max(0, this.trigger - dt);
+    const ready = aim === null || Math.abs(wrap(aim - t.turret)) < 0.06;
+    if (this.trigger > 0 && ready && t.reload <= 0) {
+      this.trigger = 0;
+      t.reload = this.reloadTime; t.recoil = 1; this.shots++;
+      t.v -= Math.cos(wrap(t.turret - t.a)) * 2.2;
+      const a = t.turret, mx = t.x + Math.cos(a) * 4.6, mz = t.z + Math.sin(a) * 4.6;
+      this.events.push({ t: 'shoot', x: mx, z: mz, a });
+      // если ствол упёрся в стену, снаряд взрывается сразу
+      this.shells.push({ x: t.x + Math.cos(a), z: t.z + Math.sin(a), a, left: SHELL_RANGE });
+    }
+  }
+  private assist(a: number) {
+    let best = 0.2, res = a;
+    for (const r of this.robots) {
+      const d = Math.hypot(r.x - this.tank.x, r.z - this.tank.z);
+      if (d > 60 || d < 2) continue;
+      const lead = d / SHELL_SPEED;
+      const ra = Math.atan2(r.z + Math.sin(r.a) * r.v * lead - this.tank.z, r.x + Math.cos(r.a) * r.v * lead - this.tank.x);
+      const diff = Math.abs(wrap(ra - a));
+      if (diff < best && this.world.raycast(this.tank.x, this.tank.z, ra, d) >= d) { best = diff; res = ra; }
+    }
+    return res;
+  }
+  private smash(p: Prop, a: number) {
+    if (!p.alive) return;
+    this.world.breakProp(p);
+    this.events.push({ t: 'break', p, a });
+  }
+
+  // ---------- снаряды ----------
+  private moveShells(dt: number) {
+    const tmp = [0, 0, 0];
+    this.shells = this.shells.filter((s) => {
+      const L = Math.min(SHELL_SPEED * dt, s.left), dx = Math.cos(s.a), dz = Math.sin(s.a);
+      let d = this.world.raycast(s.x, s.z, s.a, L), boom = d < L;
+      for (const r of this.robots) {
+        const q = nearSeg(r.x, r.z, s.x, s.z, s.x + dx * d, s.z + dz * d, tmp);
+        if (q < 1.25 ** 2) { d *= tmp[2]; boom = true; }
+      }
+      this.world.propsNear(s.x + (dx * d) / 2, s.z + (dz * d) / 2, d / 2 + 1, (p) => {
+        if (p.kind !== 'tree' && p.kind !== 'lamp') return; // низкие заборы и скамейки снаряд перелетает
+        if (nearSeg(p.x, p.z, s.x, s.z, s.x + dx * d, s.z + dz * d, tmp) < 0.3) { d *= tmp[2]; boom = true; }
+      });
+      s.x += dx * d; s.z += dz * d; s.left -= d;
+      if (boom || s.left <= 0.01) { this.explode(s.x, s.z, s.a); return false; }
+      return true;
+    });
+  }
+  private explode(x: number, z: number, a: number) {
+    this.events.push({ t: 'explode', x, z, big: true });
+    this.world.propsNear(x, z, 2.4, (p) => this.smash(p, Math.atan2(p.z - z, p.x - x)));
+    let any = false;
+    const before = this.mult;
+    for (const r of this.robots) {
+      if ((r.x - x) ** 2 + (r.z - z) ** 2 > SPLASH * SPLASH) continue;
+      any = true; r.hp--; r.flash = 1;
+      this.streak++;
+      const away = r.x === x && r.z === z ? a : Math.atan2(r.z - z, r.x - x);
+      if (r.hp > 0) { this.events.push({ t: 'dent', x: r.x, z: r.z, a: away }); r.flee = 3; r.think = 0; continue; }
+      const points = KINDS[r.kind].points * this.mult;
+      this.score += points; this.kills++;
+      this.events.push({ t: 'kill', x: r.x, z: r.z, a: away, kind: r.kind, points, mult: this.mult });
+      if (this.rnd() < 0.13 && this.bonuses.length < 4) this.dropBonus(r.x, r.z);
+    }
+    this.robots = this.robots.filter((r) => r.hp > 0);
+    if (!any) { if (this.streak >= 3) this.events.push({ t: 'lost' }); this.streak = 0; }
+    this.bestMult = Math.max(this.bestMult, this.mult);
+    if (this.mult > before) this.events.push({ t: 'streak', mult: this.mult });
+  }
+
+  // ---------- бонусы ----------
+  private dropBonus(x: number, z: number) {
+    const r = this.rnd();
+    this.bonuses.push({ id: this.ids++, kind: r < 0.4 ? 'rapid' : r < 0.7 ? 'boost' : 'time', x, z, left: 22 });
+  }
+  private updateBonuses(dt: number) {
+    const t = this.tank;
+    this.bonusT -= dt;
+    if (this.bonusT <= 0) {
+      this.bonusT = 26 + this.rnd() * 10;
+      const s = this.bonuses.length < 3 && this.world.randomSpot(this.rnd, t.x, t.z, 18, 50);
+      if (s) this.dropBonus(s[0], s[1]);
+    }
+    this.bonuses = this.bonuses.filter((b) => {
+      b.left -= dt;
+      if ((b.x - t.x) ** 2 + (b.z - t.z) ** 2 < 3.6 ** 2) {
+        if (b.kind === 'rapid') { t.rapid = BONUS_TIME; t.reload = Math.min(t.reload, RAPID_RELOAD); }
+        else if (b.kind === 'boost') t.boost = BONUS_TIME;
+        else this.time += 15;
+        this.events.push({ t: 'bonus', kind: b.kind, x: b.x, z: b.z });
+        return false;
+      }
+      return b.left > 0;
+    });
+  }
+
+  // ---------- роботы ----------
+  private moveRobot(r: Robot, dt: number) {
+    const K = KINDS[r.kind], T = this.tank, W = this.world;
+    r.flash = Math.max(0, r.flash - dt * 4);
+    const dx = r.x - T.x, dz = r.z - T.z, dist = Math.hypot(dx, dz);
+    if (dist < K.scare) r.flee = Math.max(r.flee, 1.6);
+    r.flee = Math.max(0, r.flee - dt); r.think -= dt; r.wait = Math.max(0, r.wait - dt);
+    let want = r.a, speed = 0;
+    if (r.flee > 0) {
+      if (r.think <= 0) { r.think = 0.22 + this.rnd() * 0.12; r.fleeA = this.fleeDir(r, dist); r.path = []; }
+      want = r.fleeA; speed = K.run;
+    } else {
+      if (r.wp >= r.path.length && r.wait <= 0 && r.think <= 0) {
+        r.think = 0.5;
+        const s = W.randomSpot(this.rnd, r.x, r.z, 18, 60);
+        if (s) { r.path = findPath(W, r.x, r.z, s[0], s[1]); r.wp = 0; }
+      }
+      if (r.wp < r.path.length) {
+        const px = r.path[r.wp], pz = r.path[r.wp + 1];
+        if ((px - r.x) ** 2 + (pz - r.z) ** 2 < 1.7) { r.wp += 2; if (r.wp >= r.path.length) r.wait = 0.4 + this.rnd() * 1.6; }
+        want = Math.atan2(pz - r.z, px - r.x); speed = K.walk;
+      }
+    }
+    r.a = wrap(turnTo(r.a, want, (r.flee > 0 ? 7 : 4) * dt));
+    const facing = Math.max(0.15, Math.cos(wrap(want - r.a)));
+    r.v += clamp(speed * facing - r.v, -14 * dt, 9 * dt);
+    let nx = r.x + Math.cos(r.a) * r.v * dt, nz = r.z + Math.sin(r.a) * r.v * dt;
+    // расходимся с деревьями, скамейками, соседями и корпусом танка
+    W.propsNear(nx, nz, 0.7, (p) => {
+      if (p.kind === 'fence') return;
+      const ex = nx - p.x, ez = nz - p.z, d = Math.hypot(ex, ez) || 1, k = (p.r + 0.7 - d) / d;
+      // чуть вбок, чтобы не упираться лбом
+      nx += ex * k - ez * k * 0.7; nz += ez * k + ex * k * 0.7;
+    });
+    for (const o of this.robots) if (o !== r) {
+      const ex = nx - o.x, ez = nz - o.z, d2 = ex * ex + ez * ez;
+      if (d2 < 3.2 && d2 > 1e-4) { const d = Math.sqrt(d2), k = ((1.8 - d) / d) * 0.25; nx += ex * k; nz += ez * k; }
+    }
+    for (const s of [1.6, -1.6]) {
+      const ex = nx - (T.x + Math.cos(T.a) * s), ez = nz - (T.z + Math.sin(T.a) * s), d = Math.hypot(ex, ez) || 1;
+      if (d < 2.7) { nx += (ex / d) * (2.7 - d); nz += (ez / d) * (2.7 - d); }
+    }
+    if (W.resolve(nx, nz, 0.8, this.out)) { nx = this.out[0]; nz = this.out[1]; }
+    if (!W.walkable(nx, nz) && W.walkable(r.x, r.z)) {
+      if (W.walkable(nx, r.z)) nz = r.z; else if (W.walkable(r.x, nz)) nx = r.x; else { nx = r.x; nz = r.z; r.v *= 0.5; }
+    }
+    r.x = nx; r.z = nz;
+    r.stuck += dt;
+    if (r.stuck > 1) {
+      const moved = Math.hypot(r.x - r.px, r.z - r.pz);
+      if (moved < 0.5 && speed) { r.path = []; r.wp = 0; r.think = 0; r.fleeA = this.rnd() * TAU; }
+      r.stuck = 0; r.px = r.x; r.pz = r.z;
+    }
+  }
+  /** Куда бежать: перебор 16 направлений, важны простор и удаление от танка. */
+  private fleeDir(r: Robot, dist: number): number {
+    const T = this.tank, W = this.world;
+    const lead = 0.5, tx = T.x + Math.cos(T.a) * T.v * lead, tz = T.z + Math.sin(T.a) * T.v * lead;
+    let best = -Infinity, res = r.a;
+    for (let i = 0; i < 16; i++) {
+      const a = r.a + (i * TAU) / 16, ca = Math.cos(a), sa = Math.sin(a);
+      const free = sightClear(W, r.x, r.z, r.x + ca * 12, r.z + sa * 12, 12);
+      const d = Math.min(free, 9);
+      const gain = Math.hypot(r.x + ca * d - tx, r.z + sa * d - tz) - dist;
+      const c = W.at(r.x + ca * d, r.z + sa * d);
+      const s = gain + free * 0.55 - Math.abs(wrap(a - r.a)) * 0.9 + (c & C.WALK ? 0.8 : 0) - (free < 2.5 ? 8 : 0) + this.rnd() * 0.6;
+      if (s > best) { best = s; res = a; }
+    }
+    return res;
+  }
+}
