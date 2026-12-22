@@ -1,4 +1,5 @@
 import { FLOOR, Ground, polyPath } from './ground';
+import { placeSigns, type Sign } from './signs';
 import { type Bit, type Fx, SKIN } from './fx';
 import { type Bonus, type Game, KINDS, type Robot } from './sim/game';
 import { type Flat, inPoly, TAU } from './sim/geom';
@@ -13,7 +14,7 @@ const mixHex = (hex: string, k: number) => {
   return `rgb(${[n >> 16, (n >> 8) & 255, n & 255].map((v) => Math.round(Math.min(255, v * k))).join(',')})`;
 };
 
-interface House { b: Building; path: Path2D; cx: number; cz: number; rad: number; h: number; walls: string[]; roof: string; huts: [number, number][]; big: boolean; nums: [number, number][] }
+interface House { b: Building; path: Path2D; cx: number; cz: number; rad: number; h: number; walls: string[]; roof: string; huts: [number, number][]; big: boolean; nums: [number, number][]; signs: Sign[]; roofSigns: Sign[]; title?: string }
 
 export class View {
   private ctx: CanvasRenderingContext2D;
@@ -25,6 +26,8 @@ export class View {
   private cam = { x: 0, z: 0 };
   private tracks: { x: number; z: number; a: number }[] = [];
   private t = 0;
+  private stands: Sign[] = [];
+  private signZoom = 0;
   /** 0 — всё, 1 — без окон на стенах, 2 — ещё и меньше точек на экране */
   quality = 0;
   calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -37,6 +40,13 @@ export class View {
     this.overview = this.ground.overview(this.overviewK);
     this.houses = world.map.buildings.map((b, i) => this.house(b, i));
     this.resize();
+  }
+
+  /** Вывески раскладываются заново при смене размера экрана: на телефоне буквы крупнее. */
+  private layoutSigns() {
+    const { stands, onHouse, onRoof, titles } = placeSigns(this.world, Math.max(1.55, 11.5 / this.zoom));
+    this.stands = stands;
+    this.houses.forEach((h, i) => { h.signs = onHouse.get(i) ?? []; h.roofSigns = onRoof.get(i) ?? []; h.title = titles.get(i); h.nums = h.nums.filter(([x, z], k) => !k || !h.roofSigns.some((r) => Math.abs(r.x - x) < r.w / 2 + 6 && Math.abs(r.z - z) < 5)); });
   }
 
   private house(b: Building, i: number): House {
@@ -71,7 +81,7 @@ export class View {
       if ([[4, 2], [-4, 2], [4, -2], [-4, -2]].every(([u, v]) => inPoly(x + u, z + v, p))) nums.push([x, z]);
     }
     const free = huts.filter(([x, z]) => nums.every(([a, c]) => Math.hypot(x - a, z - c) > 7));
-    return { b, path, cx, cz, rad, h, walls, roof: ROOFS[(i * 5) % ROOFS.length], huts: free, big: b.l >= 3, nums };
+    return { b, path, cx, cz, rad, h, walls, roof: ROOFS[(i * 5) % ROOFS.length], huts: free, big: b.l >= 3, nums, signs: [], roofSigns: [] };
   }
 
   resize() {
@@ -82,6 +92,7 @@ export class View {
     this.zoom = Math.max(min / 70, max / 135);
     this.ground.setScale(Math.min(16, this.zoom * this.dpr));
     this.sprites();
+    if (this.signZoom !== this.zoom) { this.signZoom = this.zoom; this.layoutSigns(); }
   }
 
   private sprites() {
@@ -214,7 +225,9 @@ export class View {
     ctx.globalAlpha = 1;
     for (const [x, z, a] of lamps) this.lamp(x, z, a, S, ox, oy, cx, cz);
 
-    this.drawHouses(cx, cz, x0, z0, x1, z1, S, ox, oy, T.x, T.z);
+    at(3);
+    for (const s of this.stands) if (vis(s.x, s.z, 12)) this.sign(s, [T, ...g.robots]);
+    this.drawHouses(cx, cz, x0, z0, x1, z1, S, ox, oy, T.x, T.z, g.robots);
 
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     this.pops(fx, cx, cz);
@@ -250,8 +263,9 @@ export class View {
     ctx.fillStyle = '#fff2c2'; ctx.beginPath(); ctx.arc(tx, ty, S * 0.36, 0, TAU); ctx.fill();
   }
 
-  private drawHouses(cx: number, cz: number, x0: number, z0: number, x1: number, z1: number, S: number, ox: number, oy: number, tx: number, tz: number) {
+  private drawHouses(cx: number, cz: number, x0: number, z0: number, x1: number, z1: number, S: number, ox: number, oy: number, tx: number, tz: number, robots: Robot[]) {
     const { ctx } = this;
+    const movers = [{ x: tx, z: tz }, ...robots];
     const list = this.houses.filter((h) => h.cx + h.rad > x0 - 2 && h.cx - h.rad < x1 + 2 && h.cz + h.rad > z0 - 2 && h.cz - h.rad < z1 + 2);
     list.sort((a, b) => Math.hypot(b.cx - cx, b.cz - cz) - b.rad - (Math.hypot(a.cx - cx, a.cz - cz) - a.rad));
     ctx.lineJoin = 'miter';
@@ -286,18 +300,34 @@ export class View {
       };
       wall(p, false);
       for (const hole of h.b.i ?? []) wall(hole, true);
+      if (h.signs.length) {
+        const s = S * lift(3.5);
+        ctx.setTransform(s, 0, 0, s, ox - cx * s, oy - cz * s);
+        for (const g of h.signs) if (g.x > x0 - 12 && g.x < x1 + 12 && g.z > z0 - 12 && g.z < z1 + 12) this.sign(g, movers);
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+      }
       ctx.setTransform(s1, 0, 0, s1, ox - cx * s1, oy - cz * s1);
       ctx.fillStyle = h.roof; ctx.fill(h.path, 'evenodd');
       ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 0.5; ctx.stroke(h.path);
-      if (n > 6) for (const [x, z] of h.huts) {
+      if (n > 6 && !h.roofSigns.length) for (const [x, z] of h.huts) {
         ctx.fillStyle = 'rgba(28,34,54,.25)'; ctx.fillRect(x - 1, z - 1.2, 4, 3.6);
         ctx.fillStyle = '#b9b7b0'; ctx.fillRect(x - 1.6, z - 1.6, 3.4, 3.2);
+      }
+      for (const g of h.roofSigns) if (g.x > x0 - 14 && g.x < x1 + 14 && g.z > z0 - 14 && g.z < z1 + 14) this.sign(g, []);
+      if (h.title) {
+        // название торгового центра крупно на крыше
+        const [x, z] = h.nums[0], fs = 6.5, w = h.title.length * fs * 0.56 + 4;
+        ctx.font = `800 ${fs}px "Arial Narrow", Arial, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = 'rgba(20,28,50,.3)'; ctx.fillRect(x - w / 2 + 1, z - 4 + 1, w, 8.4);
+        ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.roundRect(x - w / 2, z - 4.4, w, 8.8, 1.2); ctx.fill();
+        ctx.fillStyle = '#1f7a45'; ctx.beginPath(); ctx.roundRect(x - w / 2 + 0.4, z - 4, w - 0.8, 8, 0.9); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.fillText(h.title, x, z + 0.4, w - 2);
       }
       if (h.b.n) {
         // номер дома на крыше; дома по Хабаровской — на синей табличке
         const main = h.b.s === 'Хабаровская улица', w = h.b.n.length * 1.9 + 2.4;
         ctx.font = '700 3.6px "Arial Narrow", Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        for (const [x, z] of h.nums) {
+        for (const [x, z] of h.title ? h.nums.slice(1) : h.nums) {
           if (main) {
             ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.roundRect(x - w / 2 - 0.3, z - 2.7, w + 0.6, 5.4, 1); ctx.fill();
             ctx.fillStyle = '#123a80'; ctx.beginPath(); ctx.roundRect(x - w / 2, z - 2.4, w, 4.8, 0.8); ctx.fill();
@@ -307,6 +337,18 @@ export class View {
       }
       ctx.globalAlpha = 1;
     }
+  }
+
+  /** Вывеска-козырёк вдоль стены. Если под ней кто-то есть, она просвечивает. */
+  private sign(g: Sign, movers: { x: number; z: number }[]) {
+    const { ctx } = this, c = Math.cos(g.a), s = Math.sin(g.a), w = g.w / 2, d = g.d / 2, base = ctx.globalAlpha;
+    if (movers.some((m) => Math.abs((m.x - g.x) * c + (m.z - g.z) * s) < w + 1 && Math.abs((m.z - g.z) * c - (m.x - g.x) * s) < d + 1)) ctx.globalAlpha = base * 0.5;
+    ctx.save(); ctx.transform(c, s, -s, c, g.x, g.z);
+    ctx.fillStyle = '#fff'; ctx.fillRect(-w, -d, g.w, g.d);
+    ctx.fillStyle = g.color; ctx.fillRect(-w + 0.16, -d + 0.16, g.w - 0.32, g.d - 0.32);
+    ctx.font = g.font; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fff'; ctx.fillText(g.text, 0, 0.08, g.w - 0.7);
+    ctx.restore(); ctx.globalAlpha = base;
   }
 
   private robot(r: Robot, at: (h: number) => void) {

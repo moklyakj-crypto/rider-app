@@ -19,9 +19,11 @@ const query = `[out:json][timeout:120][bbox:${bbox}];
   way[waterway];
   way[barrier];
   way[amenity=parking];
+  nwr[shop]; nwr[craft]; nwr[healthcare]; nwr[leisure=fitness_centre];
+  nwr[amenity~"^(cafe|restaurant|fast_food|bar|pub|food_court|ice_cream|pharmacy|bank|post_office|library|clinic|dentist|veterinary|fuel|marketplace)$"];
   node[natural=tree]; node[amenity=bench]; node[barrier=gate]; node[barrier=lift_gate];
 );
-out tags geom;`;
+out body geom;`;
 
 let raw;
 for (const url of ENDPOINTS) {
@@ -34,6 +36,7 @@ for (const url of ENDPOINTS) {
     });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     raw = await res.json();
+    if (raw.remark) throw new Error(raw.remark);
     if (!raw.elements?.length) throw new Error('пустой ответ ' + (raw.remark ?? ''));
     break;
   } catch (e) {

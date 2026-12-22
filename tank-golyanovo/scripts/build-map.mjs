@@ -93,10 +93,45 @@ const FOOT = { footway: 2.2, path: 1.6, pedestrian: 5, cycleway: 2.4 };
 const LOW = { garage: 1, garages: 1, shed: 1, kiosk: 1, roof: 1, service: 1, transformer_tower: 2, kindergarten: 2, school: 4, retail: 2, commercial: 3, industrial: 2, warehouse: 2, supermarket: 2, hospital: 5, church: 3, chapel: 2, house: 2 };
 
 const map = { meta: { source: raw.source, date: raw.date, lat0, lon0 }, size: [maxX, maxZ],
-  buildings: [], roads: [], paths: [], areas: [], water: [], streams: [], fences: [], trees: [], benches: [], gates: [] };
+  buildings: [], roads: [], paths: [], areas: [], water: [], streams: [], fences: [], trees: [], benches: [], gates: [], signs: [] };
 let noLevels = 0;
 
+// вид точки -> [подпись без названия, цветовая группа, слово перед названием]
+const SHOP = {
+  supermarket: ['Супермаркет', 'food'], convenience: ['Продукты', 'food'], butcher: ['Мясо', 'food'], bakery: ['Пекарня', 'cafe'], dairy: ['Молоко', 'food'],
+  greengrocer: ['Овощи и фрукты', 'food'], seafood: ['Рыба', 'food'], spices: ['Специи', 'food'], alcohol: ['Напитки', 'drink'], 'e-cigarette': ['Вейп', 'drink'],
+  kiosk: ['Киоск', 'misc'], newsagent: ['Печать', 'misc'], florist: ['Цветы', 'beauty'], hairdresser: ['Парикмахерская', 'beauty'], beauty: ['Салон красоты', 'beauty'],
+  cosmetics: ['Косметика', 'beauty'], chemist: ['Бытовая химия', 'beauty'], perfumery: ['Парфюмерия', 'beauty'], clothes: ['Одежда', 'wear'], shoes: ['Обувь', 'wear'], tailor: ['Ателье', 'wear'],
+  fabric: ['Ткани', 'wear'], second_hand: ['Секонд-хенд', 'wear'], jewelry: ['Ювелирный', 'wear'], sports: ['Спорттовары', 'wear'], optician: ['Оптика', 'med'],
+  electronics: ['Электроника', 'tech'], mobile_phone: ['Связь', 'tech'], photo: ['Фото', 'tech'], hardware: ['Хозтовары', 'home'], houseware: ['Посуда', 'home'], furniture: ['Мебель', 'home'],
+  bed: ['Текстиль', 'home'], bathroom_furnishing: ['Сантехника', 'home'], garden_centre: ['Сад и огород', 'home'], variety_store: ['Товары для дома', 'home'], stationery: ['Канцтовары', 'misc'],
+  books: ['Книги', 'misc'], toys: ['Игрушки', 'misc'], pet: ['Зоотовары', 'misc'], bicycle: ['Велосипеды', 'misc'], car_parts: ['Автозапчасти', 'tech'], car_repair: ['Автосервис', 'tech'],
+  outpost: ['Пункт выдачи', 'post'], pawnbroker: ['Ломбард', 'misc'], bookmaker: ['Букмекер', 'misc'], locksmith: ['Ключи', 'home'], shoe_repair: ['Ремонт обуви', 'home'],
+  dry_cleaning: ['Химчистка', 'home'], travel_agency: ['Турагентство', 'misc'], mall: ['Торговый центр', 'mall', 'ТЦ'], erotic: null,
+};
+const AMENITY = {
+  cafe: ['Кафе', 'cafe', 'Кафе'], restaurant: ['Ресторан', 'cafe', 'Ресторан'], fast_food: ['Быстрое питание', 'cafe'], bar: ['Бар', 'cafe', 'Бар'], pub: ['Паб', 'cafe', 'Паб'], food_court: ['Фудкорт', 'cafe'],
+  ice_cream: ['Мороженое', 'cafe'], pharmacy: ['Аптека', 'med', 'Аптека'], bank: ['Банк', 'post', 'Банк'], post_office: ['Почта', 'post'], library: ['Библиотека', 'misc'], clinic: ['Клиника', 'med'],
+  dentist: ['Стоматология', 'med'], veterinary: ['Ветклиника', 'med'], fuel: ['АЗС', 'tech', 'АЗС'], marketplace: ['Рынок', 'food'],
+};
+const signOf = (t) => {
+  if ('shop' in t && SHOP[t.shop] === null) return null;
+  const d = AMENITY[t.amenity] ?? (t.shop && (SHOP[t.shop] ?? ['Магазин', 'misc'])) ?? (t.healthcare && ['Медцентр', 'med'])
+    ?? (t.craft && ['Мастерская', 'home']) ?? (t.leisure === 'fitness_centre' && ['Фитнес', 'wear', 'Фитнес']);
+  if (!d) return null;
+  if (t.amenity === 'post_office') return { t: 'Почта России', c: d[1] };
+  const name = (t.name ?? t.brand ?? '').trim();
+  if (!name) return { t: d[0], c: d[1], g: 1 };
+  const has = !d[2] || new RegExp(d[2].slice(0, 4), 'i').test(name);
+  return { t: has ? name : d[1] === 'mall' ? `${d[2]} «${name}»` : `${d[2]} ${name}`, c: d[1] };
+};
+
 for (const el of raw.elements) {
+  const sign = signOf(el.tags ?? {});
+  if (sign) {
+    const c = el.type === 'node' ? [X(el.lon), Z(el.lat)] : centroid(rings(el)[0] ?? [1e6, 1e6]);
+    if (inside(c[0], c[1])) map.signs.push({ x: r1(c[0]), z: r1(c[1]), ...sign, ...(el.type !== 'node' && el.tags.building ? { own: 1 } : {}) });
+  }
   const t = el.tags ?? {};
   if (el.type === 'node') {
     const x = r1(X(el.lon)), z = r1(Z(el.lat));
@@ -171,6 +206,7 @@ map.areas.sort((a, b) => order[a.k] - order[b.k] || Math.abs(area(b.p)) - Math.a
 await mkdir('src/data', { recursive: true });
 const json = JSON.stringify(map);
 await writeFile('src/data/map.json', json);
+console.log('Вывесок:', map.signs.length);
 const names = [...new Set(map.roads.map((r) => r.n).filter(Boolean))];
 console.log(`Участок ${Math.round(maxX * 2)} x ${Math.round(maxZ * 2)} м, ${(json.length / 1024) | 0} КБ`);
 console.log(`Домов ${map.buildings.length} (без этажности в данных: ${noLevels}), дорог ${map.roads.length}, дорожек ${map.paths.length}, зон ${map.areas.length}, воды ${map.water.length}+${map.streams.length}, заборов ${map.fences.length}, деревьев ${map.trees.length / 2}, скамеек ${map.benches.length / 2}`);

@@ -11,6 +11,8 @@ export interface MapData {
   areas: { k: AreaKind; p: Flat }[];
   water: Flat[]; streams: Flat[]; fences: Flat[];
   trees: number[]; benches: number[]; gates: number[];
+  /** магазины и кафе; own — занимает всё здание, g — в данных нет названия, только вид */
+  signs: { x: number; z: number; t: string; c: string; own?: number; g?: number }[];
 }
 
 export type PropKind = 'tree' | 'bench' | 'fence' | 'lamp';
@@ -303,6 +305,6 @@ export function testMap(): MapData {
     roads: [{ p: [-140, 0, 140, 0], w: 10, n: 'Полигон' }],
     paths: [{ p: [-100, 20, 40, 20, 40, 100], w: 2.2 }, { p: [-100, -30, 100, -30], w: 2.2 }],
     areas: [{ k: 'grass', p: box(-110, 45, 90, 60) }], water: [box(-20, 60, 30, 25)], streams: [], fences,
-    trees: [], benches: [], gates: [],
+    trees: [], benches: [], gates: [], signs: [],
   };
 }
