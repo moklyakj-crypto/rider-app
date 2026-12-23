@@ -11,7 +11,7 @@ const pwa = (): Plugin => ({
     { tag: 'link', attrs: { rel: 'manifest', href: './manifest.webmanifest' }, injectTo: 'head' },
     { tag: 'link', attrs: { rel: 'apple-touch-icon', href: './icons/apple-touch-icon.png' }, injectTo: 'head' },
     { tag: 'meta', attrs: { name: 'apple-mobile-web-app-status-bar-style', content: 'black-translucent' }, injectTo: 'head' },
-    { tag: 'script', children: "if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('./sw.js').catch(() => {});", injectTo: 'body' },
+    { tag: 'script', children: "if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('./sw.js').then((r) => r.update()).catch(() => {});", injectTo: 'body' },
   ],
   generateBundle: {
     order: 'post',
