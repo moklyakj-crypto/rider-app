@@ -87,3 +87,18 @@ body.touch #osm { right: auto; left: calc(8px + var(--sl)); font-size: 10.5px; }
 @media (max-width: 560px) { body.touch #street { bottom: calc(30px + var(--sb)); } }
 @keyframes pop { 40% { transform: scale(1.6); } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* выбор танка */
+.tanks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0; }
+.tanks button { padding: 7px 4px 8px; border-radius: 10px; border: 2px solid #cfc7b4; background: #fff; line-height: 1.15; }
+.tanks button[aria-checked="true"] { border-color: var(--blue); background: #e3ebfa; box-shadow: inset 0 0 0 1px var(--blue); }
+.tanks svg { display: block; width: 100%; height: 38px; margin-bottom: 3px; }
+.tanks b { display: block; font-size: 20px; } .tanks small { font-size: 14px; color: #4c5368; }
+#end-boss { margin: 4px 0 0; font-weight: 600; }
+#boss { position: absolute; left: 50%; top: calc(88px + var(--st)); transform: translateX(-50%); width: min(300px, 46vw); padding: 5px 11px 8px; border-radius: 8px; background: rgba(60, 22, 110, .9); color: #fff; font-size: 16px; font-weight: 700; text-align: center; }
+#boss i { display: block; height: 9px; margin-top: 4px; border-radius: 5px; background: rgba(255, 255, 255, .25); overflow: hidden; }
+#boss u { display: block; height: 100%; width: calc(var(--k, 1) * 100%); background: #ff5a4a; transition: width .2s; }
+#boss:not([hidden]) ~ #toast { top: calc(158px + var(--st)); }
+@media (max-height: 460px) { .tanks { margin: 7px 0; } .tanks button { display: flex; align-items: center; gap: 7px; padding: 4px 8px; text-align: left; } .tanks svg { width: 74px; height: 28px; margin: 0; } .tanks b { font-size: 16px; } .tanks small { font-size: 12px; } #boss { top: calc(74px + var(--st)); } #boss:not([hidden]) ~ #toast { top: calc(130px + var(--st)); } }
+@media (max-width: 560px) { #boss { left: calc(12px + var(--sl)); top: calc(86px + var(--st)); transform: none; width: 46vw; font-size: 15px; white-space: nowrap; } #boss:not([hidden]) + #effects { top: calc(146px + var(--st)); } #boss:not([hidden]) ~ #toast { top: calc(196px + var(--st)); }
+  .tanks { gap: 6px; margin: 9px 0; } .tanks button { padding: 4px 2px 6px; } .tanks svg { height: 30px; } .tanks small { font-size: 13px; white-space: nowrap; } #toast { font-size: 17px; padding: 6px 12px; } }

@@ -3,6 +3,7 @@ import { placeSigns, type Sign } from './signs';
 import { dodoTitle } from './dodo';
 import { type Bus, BUS } from './sim/bus';
 import { type Bit, carColor, type Fx, SKIN } from './fx';
+import { type TankKind, TANKS } from './sim/tanks';
 import { type Bonus, type Game, KINDS, type Robot } from './sim/game';
 import { type Flat, inPoly, TAU } from './sim/geom';
 import type { Building, World } from './sim/world';
@@ -10,6 +11,8 @@ import type { Building, World } from './sim/world';
 const EYE = 210; // высота «камеры»: чем выше дом, тем сильнее крыша расходится от центра
 const WALLS = ['#e3dccd', '#cfd8dc', '#ead6b8', '#d3dcc8', '#e0c6b4', '#c3ced9'];
 const ROOFS = ['#8b8f98', '#969188', '#8a9296', '#9a928c'];
+/** корпус, светлые и тёмные детали */
+const PAINT: Record<TankKind, [string, string, string]> = { t34: ['#5c6f3a', '#6d8246', '#47562d'], t55: ['#5f7340', '#74894f', '#46562f'], t90: ['#59683f', '#6b7a4d', '#3f4a30'] };
 const lift = (h: number) => EYE / (EYE - h);
 const mixHex = (hex: string, k: number) => {
   const n = parseInt(hex.slice(1), 16);
@@ -198,10 +201,15 @@ export class View {
     for (const b of g.bonuses) if (vis(b.x, b.z)) this.bonus(b);
     for (const b of g.buses) if (vis(b.x, b.z, 9)) this.bus(b, at);
     at(0);
-    for (const r of g.robots) if (vis(r.x, r.z)) this.robot(r, at);
+    this.finale(g, at);
+    for (const r of g.robots) if (vis(r.x, r.z)) { if (r.kind === 'boss') this.moped(r.x, r.z, r.a, true, r.flash > 0.3); else this.robot(r, at); }
     at(0);
     this.tank(g, at);
 
+    for (const p of g.parcels) {
+      at(2 + Math.sin(p.t * Math.PI) * 7);
+      ctx.save(); ctx.translate(p.x, p.z); ctx.rotate(p.t * 9 + p.id); ctx.fillStyle = '#f2ede2'; ctx.fillRect(-0.95, -0.95, 1.9, 1.9); ctx.fillStyle = '#e2452f'; ctx.beginPath(); ctx.arc(0, 0, 0.62, 0, TAU); ctx.fill(); ctx.restore();
+    }
     at(1.8);
     for (const s of g.shells) {
       const c = Math.cos(s.a), n = Math.sin(s.a);
@@ -395,6 +403,35 @@ export class View {
     ctx.restore(); ctx.globalAlpha = base;
   }
 
+  /** Метки, коробки и убегающий курьер финального боя. */
+  private finale(g: Game, at: (h: number) => void) {
+    const { ctx } = this, boss = g.boss;
+    at(0); ctx.lineWidth = 0.35;
+    if (boss) { ctx.strokeStyle = '#ff3b30'; ctx.beginPath(); ctx.arc(boss.x, boss.z, 2.6 + Math.sin(this.t * 6) * 0.2, 0, TAU); ctx.stroke(); }
+    ctx.strokeStyle = '#ffb52e'; for (const p of g.parcels) { ctx.beginPath(); ctx.arc(p.tx, p.tz, 3.3 - p.t * 1.6, 0, TAU); ctx.stroke(); }
+    if (g.wreck) this.moped(g.wreck.x, g.wreck.z, g.wreck.a + 0.6, false, false);
+    if (g.runner) {
+      const r = g.runner, s = Math.sin(this.t * 13) * 0.35;
+      ctx.save(); ctx.translate(r.x, r.z); ctx.rotate(r.a); ctx.fillStyle = '#2c3a55'; ctx.fillRect(-0.3 + s, -0.45, 0.6, 0.3); ctx.fillRect(-0.3 - s, 0.15, 0.6, 0.3);
+      ctx.fillStyle = SKIN.boss.body; ctx.beginPath(); ctx.roundRect(-0.4, -0.75, 0.8, 1.5, 0.3); ctx.fill(); ctx.fillRect(0, -0.95, 0.9, 0.25); ctx.fillRect(0, 0.7, 0.9, 0.25);
+      ctx.fillStyle = '#fff'; ctx.fillRect(0.8, 0.6, 0.7, 0.6); ctx.fillStyle = SKIN.boss.lid; ctx.beginPath(); ctx.arc(0, 0, 0.42, 0, TAU); ctx.fill(); ctx.restore();
+    }
+  }
+  /** Электромопед главного доставщика сверху. */
+  private moped(x: number, z: number, a: number, rider: boolean, lit: boolean) {
+    const { ctx } = this, V = lit ? '#fff' : SKIN.boss.body, A = lit ? '#fff' : SKIN.boss.lid;
+    ctx.save(); ctx.translate(x, z); ctx.rotate(a); ctx.scale(1.35, 1.35);
+    ctx.fillStyle = 'rgba(28,34,54,.3)'; ctx.fillRect(-1.1, -0.2, 2.6, 0.9);
+    ctx.fillStyle = '#22262d'; ctx.fillRect(-1.2, -0.12, 0.8, 0.24); ctx.fillRect(0.5, -0.12, 0.8, 0.24); ctx.fillStyle = V; ctx.fillRect(-0.8, -0.24, 1.6, 0.48);
+    ctx.fillStyle = '#22262d'; ctx.fillRect(0.45, -0.6, 0.12, 1.2);
+    if (rider) {
+      ctx.fillStyle = V; ctx.fillRect(-0.05, -0.55, 0.6, 0.2); ctx.fillRect(-0.05, 0.35, 0.6, 0.2); ctx.beginPath(); ctx.roundRect(-0.45, -0.48, 0.55, 0.96, 0.2); ctx.fill();
+      ctx.fillStyle = A; ctx.fillRect(-1.3, -0.5, 0.85, 1); ctx.fillStyle = V; ctx.fillRect(-1.3, -0.1, 0.85, 0.2);
+      ctx.fillStyle = A; ctx.beginPath(); ctx.arc(-0.05, 0, 0.32, 0, TAU); ctx.fill(); ctx.fillStyle = '#1b232c'; ctx.fillRect(0.1, -0.2, 0.14, 0.4);
+    }
+    ctx.restore();
+  }
+
   private robot(r: Robot, at: (h: number) => void) {
     const { ctx } = this, skin = SKIN[r.kind], K = r.kind === 'armor' ? 1.25 : r.kind === 'fast' ? 1 : 1.1;
     const c = Math.cos(r.a) * K, s = Math.sin(r.a) * K;
@@ -428,7 +465,7 @@ export class View {
   }
 
   private tank(g: Game, at: (h: number) => void) {
-    const { ctx } = this, t = g.tank, c = Math.cos(t.a), s = Math.sin(t.a);
+    const { ctx } = this, t = g.tank, c = Math.cos(t.a), s = Math.sin(t.a), [body, light, dark] = PAINT[g.kind];
     ctx.save(); ctx.transform(c, s, -s, c, t.x + 0.9, t.z + 0.65); ctx.fillStyle = 'rgba(28,34,54,.36)'; ctx.fillRect(-3.1, -1.75, 6.2, 3.5); ctx.restore();
     ctx.save(); ctx.transform(c, s, -s, c, t.x, t.z);
     if (t.boost > 0) { ctx.fillStyle = 'rgba(255,159,28,.8)'; for (const y of [-0.8, 0.8]) { ctx.beginPath(); ctx.moveTo(-3, y - 0.4); ctx.lineTo(-4.4 - Math.sin(this.t * 50) * 0.7, y); ctx.lineTo(-3, y + 0.4); ctx.fill(); } }
@@ -439,21 +476,28 @@ export class View {
     for (let x = -3 + (0.7 - roll); x < 2.9; x += 0.7) { ctx.fillRect(x, -1.7, 0.2, 0.85); ctx.fillRect(x, 0.85, 0.2, 0.85); }
     ctx.restore();
     at(1.2); ctx.save(); ctx.transform(c, s, -s, c, t.x, t.z);
-    ctx.fillStyle = '#5f7340'; ctx.beginPath(); ctx.moveTo(-2.8, -1.25); ctx.lineTo(2.2, -1.25); ctx.lineTo(2.95, -0.75); ctx.lineTo(2.95, 0.75); ctx.lineTo(2.2, 1.25); ctx.lineTo(-2.8, 1.25); ctx.fill();
-    ctx.fillStyle = '#74894f'; ctx.fillRect(-2.7, -1.15, 4.7, 0.5);
-    ctx.fillStyle = '#46562f'; for (let i = 0; i < 4; i++) ctx.fillRect(-2.55 + i * 0.32, -0.75, 0.16, 1.5);
+    if (g.kind === 't90') { ctx.fillStyle = dark; ctx.fillRect(-2.9, -1.9, 5.6, 0.5); ctx.fillRect(-2.9, 1.4, 5.6, 0.5); }
+    ctx.fillStyle = body; ctx.beginPath(); ctx.moveTo(-2.8, -1.25); ctx.lineTo(2.2, -1.25); ctx.lineTo(2.95, -0.75); ctx.lineTo(2.95, 0.75); ctx.lineTo(2.2, 1.25); ctx.lineTo(-2.8, 1.25); ctx.fill();
+    ctx.fillStyle = light; ctx.fillRect(-2.7, -1.15, 4.7, 0.5);
+    if (g.kind === 't34') for (const y of [-1.65, 1.2]) { ctx.fillRect(-2.5, y, 1.2, 0.45); ctx.fillRect(-1.1, y, 1.2, 0.45); } // бочки по бортам
+    ctx.fillStyle = dark; for (let i = 0; i < 4; i++) ctx.fillRect(-2.55 + i * 0.32, -0.75, 0.16, 1.5);
     ctx.fillStyle = '#fff2b8'; ctx.beginPath(); ctx.arc(2.65, -0.8, 0.17, 0, TAU); ctx.arc(2.65, 0.8, 0.17, 0, TAU); ctx.fill();
     ctx.restore();
     at(2.1); const tc = Math.cos(t.turret), ts = Math.sin(t.turret);
     ctx.save(); ctx.transform(tc, ts, -ts, tc, t.x + 0.45, t.z + 0.4); ctx.fillStyle = 'rgba(20,26,20,.3)'; ctx.beginPath(); ctx.ellipse(-0.1, 0, 1.6, 1.3, 0, 0, TAU); ctx.fill(); ctx.restore();
     ctx.save(); ctx.transform(tc, ts, -ts, tc, t.x, t.z);
     const back = t.recoil * t.recoil * 0.9;
-    ctx.fillStyle = '#46562f'; ctx.fillRect(0.8 - back, -0.2, 3.5, 0.4); ctx.fillRect(3.7 - back, -0.32, 0.75, 0.64);
-    ctx.fillStyle = '#74894f'; ctx.beginPath(); ctx.moveTo(1.4, -0.55); ctx.lineTo(1.4, 0.55); ctx.lineTo(0.5, 1.2); ctx.lineTo(-1.1, 1.15); ctx.lineTo(-1.75, 0.6); ctx.lineTo(-1.75, -0.6); ctx.lineTo(-1.1, -1.15); ctx.lineTo(0.5, -1.2); ctx.fill();
-    ctx.strokeStyle = 'rgba(30,38,20,.5)'; ctx.lineWidth = 0.1; ctx.stroke();
-    ctx.fillStyle = '#5f7340'; ctx.beginPath(); ctx.arc(-0.35, -0.5, 0.42, 0, TAU); ctx.fill(); ctx.stroke();
+    const tip = { t34: 3.9, t55: 4.4, t90: 4.8 }[g.kind];
+    ctx.fillStyle = dark; ctx.fillRect(0.8 - back, -0.2, tip - 0.8, 0.4);
+    if (g.kind === 't55') ctx.fillRect(tip - 0.65 - back, -0.3, 0.55, 0.6); else if (g.kind === 't90') ctx.fillRect(2.7 - back, -0.31, 0.8, 0.62);
+    ctx.fillStyle = light; ctx.strokeStyle = 'rgba(30,38,20,.5)'; ctx.lineWidth = 0.1; ctx.beginPath();
+    if (g.kind === 't55') ctx.ellipse(-0.1, 0, 1.65, 1.4, 0, 0, TAU);
+    else for (const [x, y] of g.kind === 't34' ? [[1.4, -0.55], [1.4, 0.55], [0.5, 1.15], [-1.1, 1.1], [-1.7, 0.6], [-1.7, -0.6], [-1.1, -1.1], [0.5, -1.15]] : [[1.7, -0.4], [1.7, 0.4], [0.8, 1.35], [-1, 1.4], [-2.2, 1], [-2.2, -1], [-1, -1.4], [0.8, -1.35]]) ctx.lineTo(x, y);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    if (g.kind === 't90') { ctx.fillStyle = '#9a8d62'; for (const q of [1, -1]) { ctx.save(); ctx.translate(1.05, q * 0.8); ctx.rotate(-q * 0.6); ctx.fillRect(-0.5, -0.24, 1, 0.48); ctx.restore(); } ctx.fillStyle = '#ff3a22'; ctx.fillRect(1.35, -0.62, 0.22, 0.26); ctx.fillRect(1.35, 0.36, 0.22, 0.26); }
+    ctx.strokeStyle = 'rgba(30,38,20,.5)'; ctx.fillStyle = body; ctx.beginPath(); ctx.arc(-0.35, -0.5, 0.42, 0, TAU); ctx.fill(); ctx.stroke();
     ctx.fillStyle = '#f4f1e8'; ctx.font = '700 0.85px "Arial Narrow", Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('107', -0.45, 0.45);
+    ctx.fillText(TANKS[g.kind].number, -0.45, 0.45);
     ctx.restore();
     // кольцо перезарядки
     if (t.reload > 0) {
@@ -539,8 +583,8 @@ export class View {
     for (const b of g.buses) if (Math.abs(b.x - T.x) < lim && Math.abs(b.z - T.z) < lim) { c.save(); c.translate(b.x, b.z); c.rotate(b.a); c.fillStyle = '#3d8bff'; c.strokeStyle = '#fff'; c.lineWidth = 1; c.fillRect(-7, -2.6, 14, 5.2); c.strokeRect(-7, -2.6, 14, 5.2); c.restore(); }
     for (const r of g.robots) {
       const x = T.x + Math.max(-lim, Math.min(lim, r.x - T.x)), z = T.z + Math.max(-lim, Math.min(lim, r.z - T.z));
-      c.fillStyle = { normal: '#ffffff', fast: '#ffc42e', armor: '#ff4d4d' }[r.kind]; c.strokeStyle = '#1a2036'; c.lineWidth = 1.6;
-      c.beginPath(); c.arc(x, z, 4.2, 0, TAU); c.fill(); c.stroke();
+      c.fillStyle = { normal: '#ffffff', fast: '#ffc42e', armor: '#ff4d4d', boss: '#c23bff' }[r.kind]; c.strokeStyle = '#1a2036'; c.lineWidth = 1.6;
+      c.beginPath(); c.arc(x, z, r.kind === 'boss' ? 8 : 4.2, 0, TAU); c.fill(); c.stroke();
     }
     c.translate(T.x, T.z); c.rotate(T.turret); c.fillStyle = 'rgba(255,255,255,.28)'; c.beginPath(); c.moveTo(0, 0); c.arc(0, 0, 46, -0.3, 0.3); c.fill();
     c.rotate(T.a - T.turret); c.fillStyle = '#3dd16f'; c.strokeStyle = '#0d2b16'; c.lineWidth = 2;

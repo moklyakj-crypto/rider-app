@@ -8,6 +8,7 @@ export const SKIN: Record<RobotKind, { body: string; lid: string; flag: string }
   normal: { body: '#f4f1e8', lid: '#2f8f8a', flag: '#ff7a1a' },
   fast: { body: '#ffc42e', lid: '#d9480f', flag: '#e0218a' },
   armor: { body: '#7d8794', lid: '#4b5563', flag: '#d61f2c' },
+  boss: { body: '#6a3fc0', lid: '#8fe04a', flag: '#ff2f2f' },
 };
 const CARS = ['#e9ebee', '#1f2329', '#8d949d', '#b3262b', '#2b4d86', '#e9ebee', '#4d5560', '#c9b896', '#2f6b52'];
 export const carColor = (id: number) => CARS[(id * 7) % CARS.length];
@@ -58,7 +59,7 @@ export class Fx {
         for (let i = 0; i < 6; i++) this.add('wheel', e.x, e.z, R(0, 6.3), R(4, 10), R(4, 9), R(4, 6), 0.34, '#2a2d33');
         for (let i = 0; i < 7; i++) this.add('plate', e.x, e.z, fly(), R(3, 11), R(4, 9), R(4, 6), R(0.35, 0.7), pick([s.body, s.body, s.lid]));
         // посылки
-        const cargo = e.kind === 'armor' ? 6 : 3;
+        const cargo = e.kind === 'boss' ? 16 : e.kind === 'armor' ? 6 : 3;
         for (let i = 0; i < cargo; i++) {
           const k = pick<BitKind>(['pizza', 'box', 'bag', 'box']);
           const col = k === 'pizza' ? '#f2ede2' : k === 'box' ? pick(['#c8955a', '#b98548', '#d6a86c']) : pick(['#e8d9b8', '#7fc8a9', '#e58f8f']);
@@ -70,8 +71,16 @@ export class Fx {
       }
       case 'dent':
         for (let i = 0; i < 10; i++) this.add('spark', e.x, e.z, e.a + R(-1.2, 1.2), R(6, 16), R(2, 6), R(0.3, 0.6), 0.16, '#fff1c0');
-        this.add('plate', e.x, e.z, e.a, 6, 6, 4, 0.5, SKIN.armor.body);
-        this.pop(e.x, e.z, 'броня!', '#cfd6df', false);
+        if (e.kind === 'boss') {
+          this.add('box', e.x, e.z, e.a + R(-1, 1), R(3, 7), R(5, 9), R(5, 7), 0.7, '#c8955a');
+          this.pop(e.x, e.z, pick(['попал!', 'есть!', 'ещё!']), '#ffd23f', false);
+        } else { this.add('plate', e.x, e.z, e.a, 6, 6, 4, 0.5, SKIN.armor.body); this.pop(e.x, e.z, 'броня!', '#cfd6df', false); }
+        break;
+      case 'splat':
+        for (let i = 0; i < 5; i++) this.add('slice', e.x, e.z, R(0, 6.3), R(2, 6), R(2, 6), R(3, 5), 0.55, '#f2b33d');
+        for (let i = 0; i < 9; i++) this.add('leaf', e.x, e.z, R(0, 6.3), R(2, 7), R(1, 4), R(0.5, 1), R(0.25, 0.5), pick(['#c4332a', '#ffd25a']));
+        this.add('pizza', e.x, e.z, 0, 0, 2, 4, 1, '#f2ede2');
+        if (e.hit) { this.shake = Math.max(this.shake, 0.6); this.pop(e.x, e.z, '−20, прилипла пицца', '#ff9a8a', true); }
         break;
       case 'break': {
         const { p } = e;

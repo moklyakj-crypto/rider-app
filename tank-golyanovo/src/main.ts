@@ -3,9 +3,10 @@ import mapJson from './data/map.json';
 import { Sound } from './audio';
 import { Fx } from './fx';
 import { Controls } from './input';
-import { Game, type GameEvent } from './sim/game';
+import { Game, type GameEvent, KINDS } from './sim/game';
 import { walkLine } from './sim/geom';
 import { type MapData, testMap, World } from './sim/world';
+import { TANK_KINDS, type TankKind, TANKS } from './sim/tanks';
 import { View3D } from './three/view3d';
 import { View } from './view';
 
@@ -35,6 +36,8 @@ type Mode = 'start' | 'play' | 'pause' | 'end';
 let mode: Mode = 'start', game: Game, fx = new Fx();
 let best = Number(store.get('best')) || 0;
 
+let tank: TankKind = TANK_KINDS.find((k) => k === store.get('tank')) ?? 't34';
+
 /** Старт на Хабаровской, ближе к середине улицы. */
 function startPoint() {
   let d = Infinity, p = { x: 0, z: 0, a: 0 };
@@ -48,7 +51,7 @@ const start = startPoint();
 const kids = document.querySelectorAll<HTMLElement>('#streak u');
 
 function newGame() {
-  game = new Game(world, Date.now(), start);
+  game = new Game(world, Date.now(), start, tank);
   fx = new Fx();
   if (controls.touch) fx.limit = 260;
   flat.reset(game); deep?.reset(game);
@@ -66,9 +69,10 @@ function play() { sound.unlock(); newGame(); setMode('play'); }
 function resume() { sound.unlock(); setMode('play'); }
 function finish() {
   hud(0);
-  const record = game.score > best;
+  const record = game.score > best, won = game.phase === 'won';
   if (record) { best = game.score; store.set('best', String(best)); }
-  $('end-title').textContent = record ? 'Новый рекорд!' : 'Время вышло';
+  $('end-title').textContent = record ? 'Новый рекорд!' : won ? 'Победа!' : 'Время вышло';
+  $('end-boss').textContent = won ? 'Главный доставщик остановлен' : 'Главный доставщик уехал';
   $('end-score').textContent = String(game.score);
   $('end-kills').textContent = String(game.kills);
   $('end-mult').textContent = '×' + game.bestMult;
@@ -86,6 +90,24 @@ function showMute() {
 }
 function toggleMute() { sound.setMuted(!sound.muted); store.set('mute', sound.muted ? '1' : '0'); showMute(); }
 
+// ---------- выбор танка ----------
+const SIDE: Record<TankKind, string> = { // вид сбоку: башня со стволом, корпус; гусеница общая
+  t34: '<path d="M33 9h17l7 4v8H27z"/><path d="M56 14h27v3H56z"/><path d="M9 21h66l12 8H4z"/>',
+  t55: '<path d="M26 21c0-9 7-12 16-12s16 3 18 12z"/><path d="M57 15h36v2.6H57zM88 13.6h6v5.4h-6z"/><path d="M8 21h68l11 8H5z"/>',
+  t90: '<path d="M22 14h34l12 5v3H20z"/><path d="M36 10h9v4h-9z"/><path d="M62 15.5h36v3H62zM76 14.2h9v5.6h-9z"/><path d="M6 22h72l12 7H3z"/>',
+};
+const pickers = [...document.querySelectorAll<HTMLElement>('.tanks')];
+for (const box of pickers) for (const k of TANK_KINDS) {
+  const b = document.createElement('button'); b.dataset.tank = k; b.setAttribute('role', 'radio');
+  b.innerHTML = `<svg viewBox="0 0 100 44" fill="#5c6f3a" aria-hidden="true">${SIDE[k]}<rect x="3" y="28" width="86" height="13" rx="6.5" fill="#2f322e"/><g fill="#8a917f">${[12, 25, 38, 51, 64, 79].map((x) => `<circle cx="${x}" cy="34.5" r="4.4"/>`).join('')}</g></svg><span><b>${TANKS[k].name}</b><small>${TANKS[k].note}</small></span>`;
+  b.onclick = () => choose(k); box.append(b);
+}
+function showTank() { for (const box of pickers) for (const b of box.querySelectorAll('button')) b.setAttribute('aria-checked', String(b.dataset.tank === tank)); }
+function choose(k: TankKind) {
+  tank = k; store.set('tank', k); showTank();
+  if (mode === 'start') newGame(); // сразу виден за меню
+}
+
 $('b-start').onclick = $('b-again').onclick = $('b-restart').onclick = play;
 $('b-resume').onclick = resume;
 $('b-pause').onclick = () => { if (mode === 'play') setMode('pause'); };
@@ -100,6 +122,8 @@ $('b-view').onclick = toggleView;
 controls.onKey = (c) => {
   if (c === 'KeyM') toggleMute();
   if (c === 'KeyV') toggleView();
+  const n = ['Digit1', 'Digit2', 'Digit3'].indexOf(c);
+  if (n >= 0 && (mode === 'start' || mode === 'end')) choose(TANK_KINDS[n]);
   if (c === 'KeyP' || c === 'Escape') { if (mode === 'play') setMode('pause'); else if (mode === 'pause') resume(); }
 };
 controls.onMode = () => { document.body.classList.toggle('touch', controls.touch); $('touch').hidden = mode !== 'play' || !controls.touch; };
@@ -115,6 +139,8 @@ function toast(s: string) { text('toast', s); $('toast').classList.add('on'); to
 function onEvent(e: GameEvent) {
   fx.on(e); sound.on(e); deep?.on(e);
   if (e.t === 'wave') toast(`Волна ${e.n}: роботов больше`);
+  if (e.t === 'boss') toast('Главный доставщик! Остановите его');
+  if (e.t === 'kill' && e.kind === 'boss') toast('Мопед разбит, доставщик сдался!');
   if (e.t === 'streak') { const m = $('mult'); m.classList.remove('pop'); void m.offsetWidth; m.classList.add('pop'); }
   if (e.t === 'end') finish();
 }
@@ -122,9 +148,11 @@ function hud(dt: number) {
   text('score', String(game.score)); text('mult', '×' + game.mult);
   const s = Math.ceil(game.time);
   text('time', `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
-  text('wave', `волна ${game.wave + 1}`);
-  $('time').parentElement!.classList.toggle('low', s <= 10);
-  if (s <= 10 && s < lastTick && s > 0) sound.tick();
+  text('wave', game.phase === 'patrol' ? `волна ${game.wave + 1}` : game.phase === 'boss' ? 'финал' : 'победа');
+  const boss = game.boss; $('boss').hidden = !boss;
+  if (boss) $('boss').style.setProperty('--k', String(Math.max(0, boss.hp / KINDS.boss.hp)));
+  $('time').parentElement!.classList.toggle('low', s <= 10 && game.phase !== 'won');
+  if (s <= 10 && game.phase !== 'won' && s < lastTick && s > 0) sound.tick();
   lastTick = s;
   const lit = game.mult >= 5 ? 3 : game.streak % 3;
   kids.forEach((k, i) => k.classList.toggle('on', i < lit));
@@ -132,7 +160,7 @@ function hud(dt: number) {
   if ((hudT -= dt) <= 0) {
     hudT = 0.06;
     flat.minimap(hudMap, game);
-    const box = $('effects'), on = ([['Быстрая перезарядка', game.tank.rapid], ['Ускорение', game.tank.boost]] as const).filter((x) => x[1] > 0);
+    const box = $('effects'), on = ([['Быстрая перезарядка', game.tank.rapid], ['Ускорение', game.tank.boost], ['Прилипла пицца', game.tank.sticky * 4.5]] as const).filter((x) => x[1] > 0);
     while (box.children.length > on.length) box.lastChild!.remove();
     while (box.children.length < on.length) box.append(document.createElement('div'));
     on.forEach(([n, v], i) => { const d = box.children[i] as HTMLElement; if (d.textContent !== n) d.textContent = n; d.style.setProperty('--k', String(v / 10)); });
@@ -164,6 +192,6 @@ function frame(now: number) {
   if (mode === 'play') hud(dt);
   requestAnimationFrame(frame);
 }
-setView(is3D); showBest(); showMute(); newGame(); setMode('start'); controls.onMode();
+setView(is3D); showBest(); showTank(); showMute(); newGame(); setMode('start'); controls.onMode();
 if (query.has('debug')) Object.assign(window, { __tank: { get game() { return game; }, get view() { return view(); }, get deep() { return deep; }, world, get fx() { return fx; } } });
 requestAnimationFrame(frame);

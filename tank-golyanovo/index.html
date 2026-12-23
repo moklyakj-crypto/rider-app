@@ -28,6 +28,7 @@
       <button id="b-pause" aria-label="Пауза"><svg viewBox="0 0 24 24"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z"/></svg></button>
     </div>
   </div>
+  <div id="boss" hidden><span>Главный доставщик</span><i><u></u></i></div>
   <div id="effects"></div>
   <div id="toast" role="status"></div>
   <div id="street"></div>
@@ -43,9 +44,10 @@
 <section id="s-start" class="screen">
   <div class="card">
     <div class="sign"><small>район Гольяново</small><h1>Танк</h1><strong>Хабаровская улица</strong></div>
-    <p>Роботы-доставщики заняли дворы от Уссурийской до Щёлковского шоссе. У вас три минуты, пушка и гусеницы: роботов можно и давить.</p>
+    <p>Три минуты стреляйте по роботам-доставщикам и давите их, потом остановите главного: он на электромопеде.</p>
+    <div class="tanks" role="radiogroup" aria-label="Танк"></div>
     <ul class="kinds"><li><i style="--c:#f4f1e8"></i>обычный<b>10</b></li><li><i style="--c:#ffc42e"></i>быстрый<b>25</b></li><li><i style="--c:#7d8794"></i>броня, 3 попадания<b>50</b></li></ul>
-    <p class="keys only-mouse"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> езда · мышь — башня · клик или <kbd>пробел</kbd> — огонь · <kbd>P</kbd> пауза · <kbd>M</kbd> звук · <kbd>V</kbd> 2D или 3D</p>
+    <p class="keys only-mouse"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> езда · мышь — башня · клик или <kbd>пробел</kbd> — огонь · <kbd>P</kbd> пауза · <kbd>M</kbd> звук · <kbd>V</kbd> 2D или 3D · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> танк</p>
     <p class="keys only-touch">Левый джойстик — езда, правый — башня. Башня держит направление, когда вы отпускаете палец.</p>
     <button id="b-start" class="go">В бой</button>
     <p class="best">Рекорд: <b data-best>0</b></p>
@@ -65,7 +67,9 @@
 <section id="s-end" class="screen" hidden>
   <div class="card"><h2 id="end-title">Время вышло</h2>
     <div class="total" id="end-score">0</div>
+    <p id="end-boss"></p>
     <dl><dt>Рекорд</dt><dd data-best>0</dd><dt>Роботов подбито</dt><dd id="end-kills">0</dd><dt>Лучший множитель</dt><dd id="end-mult">×1</dd><dt>Выстрелов</dt><dd id="end-shots">0</dd></dl>
+    <div class="tanks" role="radiogroup" aria-label="Танк"></div>
     <button id="b-again" class="go">Ещё раз</button>
   </div>
 </section>
