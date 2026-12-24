@@ -3,6 +3,7 @@ import mapJson from './data/map.json';
 import { Sound } from './audio';
 import { Fx } from './fx';
 import { Controls } from './input';
+import { layout } from './screen';
 import { Game, type GameEvent, KINDS } from './sim/game';
 import { walkLine } from './sim/geom';
 import { type MapData, testMap, World } from './sim/world';
@@ -130,7 +131,7 @@ controls.onMode = () => { document.body.classList.toggle('touch', controls.touch
 const away = () => { if (mode === 'play') setMode('pause'); };
 addEventListener('blur', away);
 document.addEventListener('visibilitychange', () => { if (document.hidden) away(); });
-addEventListener('resize', () => { flat.resize(); deep?.resize(); });
+addEventListener('resize', () => { layout(); controls.clear(); flat.resize(); deep?.resize(); });
 
 // ---------- табло ----------
 let toastT = 0, lastTick = 11, hudT = 0, streetT = 0;

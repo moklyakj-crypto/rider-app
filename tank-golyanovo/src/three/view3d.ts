@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { type Fx, SKIN } from '../fx';
 import { FLOOR, Ground } from '../ground';
+import { screen } from '../screen';
 import type { Game, GameEvent } from '../sim/game';
 import { inPoly, wrap } from '../sim/geom';
 import type { World } from '../sim/world';
@@ -38,7 +39,7 @@ export class View3D {
   }
 
   resize() {
-    this.W = innerWidth; this.H = innerHeight;
+    this.W = screen.W; this.H = screen.H;
     this.dpr = Math.min(devicePixelRatio || 1, this.quality > 1 ? 1 : this.quality > 0 ? 1.3 : this.phone ? 2 : 1.75);
     this.renderer.setPixelRatio(this.dpr); this.renderer.setSize(this.W, this.H, false);
     const o = Math.min(2, devicePixelRatio || 1); this.overlay.width = this.W * o; this.overlay.height = this.H * o; this.over.setTransform(o, 0, 0, o, 0, 0);

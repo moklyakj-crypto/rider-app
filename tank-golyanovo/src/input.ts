@@ -1,3 +1,4 @@
+import { corner, local } from './screen';
 import type { Input } from './sim/game';
 
 interface Stick { zone: HTMLElement; knob: HTMLElement; base: HTMLElement; id: number; x: number; y: number; a: number; m: number }
@@ -25,9 +26,9 @@ export class Controls {
       this.keys.add(e.code);
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
-    addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') { this.setTouch(false); this.mouse = { x: e.clientX, y: e.clientY }; } });
+    addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') { this.setTouch(false); this.mouse = local(e.clientX, e.clientY); } });
     canvas.addEventListener('pointerdown', (e) => {
-      if (e.pointerType === 'mouse') { if (e.button === 0) { this.mouse = { x: e.clientX, y: e.clientY }; this.mouseDown = this.tapped = true; } } else this.setTouch(true);
+      if (e.pointerType === 'mouse') { if (e.button === 0) { this.mouse = local(e.clientX, e.clientY); this.mouseDown = this.tapped = true; } } else this.setTouch(true);
     });
     addEventListener('pointerup', (e) => { if (e.pointerType === 'mouse') this.mouseDown = false; });
     addEventListener('contextmenu', (e) => e.preventDefault());
@@ -44,16 +45,16 @@ export class Controls {
     const s: Stick = { zone, base, knob, id: -1, x: 0, y: 0, a: 0, m: 0 };
     const R = 48;
     const move = (e: PointerEvent) => {
-      const dx = e.clientX - s.x, dy = e.clientY - s.y, d = Math.hypot(dx, dy), k = Math.min(1, R / (d || 1));
+      const p = local(e.clientX, e.clientY), dx = p.x - s.x, dy = p.y - s.y, d = Math.hypot(dx, dy), k = Math.min(1, R / (d || 1));
       s.m = Math.min(1, d / R); if (d > 6) s.a = Math.atan2(dy, dx);
       knob.style.transform = `translate(${dx * k}px, ${dy * k}px)`;
     };
     zone.addEventListener('pointerdown', (e) => {
       if (s.id !== -1) return;
       e.preventDefault(); this.setTouch(true);
-      s.id = e.pointerId; s.x = e.clientX; s.y = e.clientY; zone.setPointerCapture(e.pointerId); zone.classList.add('on');
-      const r = zone.getBoundingClientRect();
-      base.style.left = `${e.clientX - r.left}px`; base.style.top = `${e.clientY - r.top}px`; base.style.bottom = base.style.right = 'auto';
+      s.id = e.pointerId; Object.assign(s, local(e.clientX, e.clientY)); zone.setPointerCapture(e.pointerId); zone.classList.add('on');
+      const c = corner(zone.getBoundingClientRect());
+      base.style.left = `${s.x - c.x}px`; base.style.top = `${s.y - c.y}px`; base.style.bottom = base.style.right = 'auto';
       move(e);
     });
     zone.addEventListener('pointermove', (e) => { if (e.pointerId === s.id) move(e); });

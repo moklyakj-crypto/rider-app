@@ -1,4 +1,5 @@
 import { FLOOR, Ground, polyPath } from './ground';
+import { screen } from './screen';
 import { placeSigns, type Sign } from './signs';
 import { dodoTitle } from './dodo';
 import { type Bus, BUS } from './sim/bus';
@@ -90,7 +91,7 @@ export class View {
   }
 
   resize() {
-    this.W = innerWidth; this.H = innerHeight;
+    this.W = screen.W; this.H = screen.H;
     this.dpr = Math.min(devicePixelRatio || 1, this.quality > 1 ? 1.25 : 2);
     this.canvas.width = Math.round(this.W * this.dpr); this.canvas.height = Math.round(this.H * this.dpr);
     const min = Math.min(this.W, this.H), max = Math.max(this.W, this.H);
